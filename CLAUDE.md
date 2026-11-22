@@ -253,6 +253,7 @@ Actual and Extra Pay come from the per-crew `effective_row`. Break and call-out 
 - The dividers show "N jobs · Total: $X" (`dashboard_unpaid_summaries`, invoice totals over the whole filtered list, not just the visible page). The WG block has navy 6px bars above and below it and a tinted row background.
 - **WG detection** (`wg_jobs.is_wg_outdoor_life`): bookings from the WG Orders page (`source = wg_outdoor_life`, §7c) always count. Otherwise (`is_wg_outdoor_life_name`): there is no company / client field, so it uses `customer_name`. It matches when the first word is "WG" or the name contains the words "WG Outdoor Life" (case-, space- and punctuation-insensitive). Production spellings on 2026-10-25 were "WG", "WG Outdoor Life" and "WG Outdoor life". It never uses a raw substring, so "Wgrace" and "WGM Logistics" don't match.
 - The top "Unpaid Amount" stat card (`sales_dashboard.outstanding_invoices`) still includes WG.
+- **Monthly Profit Summary** (2026-11-22) is collapsible: closed by default (heading only), "▼ Show / ▲ Hide" button or a click on the heading toggles it. Open/closed is kept in the browser's `localStorage` key `jr.dashboard.profitSummary.open` (inline script in `dashboard.html`, styles `.profit-summary-*` in `style.css`). Display only — the profit figures and queries are unchanged and still rendered in the page.
 
 ---
 

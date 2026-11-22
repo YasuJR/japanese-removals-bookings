@@ -4578,3 +4578,46 @@ button:disabled {
   border-radius: 6px;
   box-shadow: 0 0 0 3px #fff3a3;
 }
+
+/* Monthly Profit Summary — collapsible (dashboard) */
+.profit-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.profit-summary-title {
+  margin: 0;
+  cursor: pointer;
+  user-select: none;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.profit-summary-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+.profit-summary-body {
+  margin-top: 0.5rem;
+}
+
+.profit-summary-body[hidden] {
+  display: none;
+}
+
+.profit-summary-panel.is-collapsed {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+@media (max-width: 767px) {
+  .profit-summary-toggle {
+    min-height: 44px;
+    padding-left: 0.9rem;
+    padding-right: 0.9rem;
+  }
+}

@@ -84,14 +84,20 @@
   </div>
 </section>
 
-<section class="panel profit-summary-panel">
-  <div class="panel-head">
-    <h3>Monthly profit summary</h3>
-    <p class="hint">
-      {{ monthly_profit.month_start }} – {{ monthly_profit.month_end }}
-      · Actual uses Paid invoices · Projected uses booked jobs · Perth time
-    </p>
+<section class="panel profit-summary-panel is-collapsed" id="profit-summary-panel">
+  <div class="profit-summary-head">
+    <h3 class="profit-summary-title" data-profit-summary-toggle>Monthly Profit Summary</h3>
+    <button type="button" class="btn-secondary btn-sm profit-summary-toggle"
+            data-profit-summary-toggle aria-expanded="false" aria-controls="profit-summary-body">
+      <span class="profit-summary-toggle-label">▼ Show</span>
+    </button>
   </div>
+
+  <div class="profit-summary-body" id="profit-summary-body" hidden>
+  <p class="hint">
+    {{ monthly_profit.month_start }} – {{ monthly_profit.month_end }}
+    · Actual uses Paid invoices · Projected uses booked jobs · Perth time
+  </p>
 
   <form method="get" class="profit-summary-filters">
     <input type="hidden" name="filter" value="{{ active_filter }}">
@@ -183,7 +189,35 @@
       </div>
     </div>
   </section>
+  </div>
 </section>
+<script>
+(function () {
+  /* Monthly Profit Summary: collapsed by default; open/closed is remembered in this browser. */
+  var KEY = "jr.dashboard.profitSummary.open";
+  var panel = document.getElementById("profit-summary-panel");
+  var body = document.getElementById("profit-summary-body");
+  if (!panel || !body) return;
+  var button = panel.querySelector("button.profit-summary-toggle");
+  var label = panel.querySelector(".profit-summary-toggle-label");
+  function apply(open) {
+    body.hidden = !open;
+    panel.classList.toggle("is-collapsed", !open);
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    label.textContent = open ? "\u25B2 Hide" : "\u25BC Show";
+  }
+  var saved = null;
+  try { saved = window.localStorage.getItem(KEY); } catch (e) {}
+  apply(saved === "1");
+  panel.querySelectorAll("[data-profit-summary-toggle]").forEach(function (el) {
+    el.addEventListener("click", function () {
+      var open = body.hidden;
+      apply(open);
+      try { window.localStorage.setItem(KEY, open ? "1" : "0"); } catch (e) {}
+    });
+  });
+})();
+</script>
 
 <section class="panel">
   <div class="panel-head panel-head-wrap">
