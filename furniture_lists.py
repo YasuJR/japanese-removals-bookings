@@ -821,21 +821,19 @@ def _today_iso() -> str:
 
 
 def _active_bookings_for_contact(email: str, phone: str) -> List[Dict[str, Any]]:
-    """Not-cancelled bookings from today on whose email or mobile is this contact."""
+    """Not-cancelled bookings from today on whose email or mobile is this contact.
+
+    Compared in Python after normalising both sides: phones are stored as typed
+    ("0411 270 966", "+61 411…"), so a SQL LIKE on the digits would miss them — and missing one
+    booking would make an ambiguous customer look unambiguous.
+    """
     if not email and not phone:
         return []
-    clauses, args = [], [_today_iso()]
-    if email:
-        clauses.append("LOWER(email) = ?")
-        args.append(email)
-    if phone:
-        clauses.append("phone LIKE ?")
-        args.append("%" + phone[-6:])
     with db.get_connection() as conn:
         rows = conn.execute(
             "SELECT id, customer_name, email, phone, move_date, status FROM bookings "
-            "WHERE move_date >= ? AND COALESCE(status, '') <> 'Cancelled' AND ({0})".format(" OR ".join(clauses)),
-            tuple(args),
+            "WHERE move_date >= ? AND COALESCE(status, '') <> 'Cancelled'",
+            (_today_iso(),),
         ).fetchall()
     out = []
     for raw in rows:

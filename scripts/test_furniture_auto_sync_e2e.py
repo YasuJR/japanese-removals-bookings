@@ -373,6 +373,55 @@ def test_backfill_for_lists_sent_before_history():
     return True
 
 
+def test_no_fl_number_phone_written_differently_still_links():
+    """Booking saved with '0411 270 966', the website sends '+61411270966': same customer."""
+    tag = _tag()
+    digits = "".join(ch for ch in tag if ch.isdigit())[-6:].rjust(6, "0")
+    booking_id = _booking(tag, {"email": "", "phone": "0411 {0} {1}".format(digits[:3], digits[3:])})
+    _token, row = _website_list(_customer(), _content())
+    res = _send_enquiry(row["public_id"], contact={"email": "other-{0}@example.com".format(tag), "phone": "+61411" + digits})
+    assert res.status_code == 200
+    assert furniture_lists.get_for_booking(booking_id)["id"] == row["id"], "spaces / +61 must not block the match"
+    return True
+
+
+def test_second_booking_with_spaced_phone_blocks_the_match():
+    """Safety: the customer has two upcoming bookings, one phone saved with spaces → office decides."""
+    tag = _tag()
+    digits = "".join(ch for ch in tag if ch.isdigit())[-6:].rjust(6, "0")
+    plain = "0422" + digits
+    spaced = "0422 {0} {1}".format(digits[:3], digits[3:])
+    first = _booking(tag, {"email": "", "phone": plain}, days=4)
+    second = _booking(tag + "s", {"email": "", "phone": spaced}, days=30)
+    _token, row = _website_list(_customer(), _content())
+    _send_enquiry(row["public_id"], contact={"email": "", "phone": plain})
+    assert furniture_lists.get_by_id(row["id"])["booking_id"] is None
+    assert furniture_lists.get_for_booking(first) is None and furniture_lists.get_for_booking(second) is None
+    return True
+
+
+def test_enquiry_first_booking_later_without_fl_number():
+    """Website enquiry (contact headers) arrives before the office makes the booking; the booking
+    notes have no FL number. Saving the booking links the list by email."""
+    tag = _tag()
+    contact = _contact(tag)
+    _token, row = _website_list(_customer(), _content())
+    assert _send_enquiry(row["public_id"], contact=contact).status_code == 200
+    assert furniture_lists.get_by_id(row["id"])["booking_id"] is None, "no booking yet"
+    booking_id = _booking(tag, {"email": contact["email"].upper(), "phone": ""}, notes="Quote from website")
+    services.after_booking_created(booking_id)
+    linked = furniture_lists.get_for_booking(booking_id)
+    assert linked and linked["id"] == row["id"] and linked["link_method"] == "customer contact"
+    # Then the customer re-sends a changed list: the booking (and Staff Portal) update automatically.
+    customer = _customer()
+    customer.post("/furniture/{0}/save".format(_token), json={"content": _content(boxes=25)})
+    _age_enquiry(row["id"])
+    assert _send_enquiry(row["public_id"], contact=contact).status_code == 200
+    card = _staff_card(booking_id)
+    assert card["updated"] and "Medium box (standard carton): 10 → 25 (+15)" in card["diff_texts"], card
+    return True
+
+
 def main():
     os.environ["FURNITURE_ENQUIRY_KEY"] = KEY
     tests = [
@@ -386,6 +435,9 @@ def main():
         test_existing_booking_link_send_list_versions,
         test_gmail_import_carries_the_reference_and_links,
         test_backfill_for_lists_sent_before_history,
+        test_no_fl_number_phone_written_differently_still_links,
+        test_second_booking_with_spaced_phone_blocks_the_match,
+        test_enquiry_first_booking_later_without_fl_number,
     ]
     failed = 0
     for test in tests:
