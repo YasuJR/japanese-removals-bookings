@@ -1,8 +1,10 @@
 {# Lazy-loaded furniture list for a Staff Portal job card. Read only. Needs `summary` (furniture_lists.staff_detail), `row`, `token`, `photo_count`. #}
 <div class="staff-furniture-body">
   {% set changes = summary.changes %}
+  {% set f = row %}
+  {% include '_furniture_update_summary.html' %}
   {% if changes and changes.active and changes.count %}
-  <p class="staff-furniture-legend"><span class="staff-furniture-hl">Yellow</span> = changed after the first submission{% if row.baseline_display %} ({{ row.baseline_display }}){% endif %}{% if row.updated_display %} · updated {{ row.updated_display }}{% endif %}</p>
+  <p class="staff-furniture-legend"><span class="staff-furniture-hl">Yellow</span> = {% if row.previous_version %}changed since the previous list ({{ row.previous_version.created_display }}){% else %}changed after the first submission{% if row.baseline_display %} ({{ row.baseline_display }}){% endif %}{% endif %}{% if row.updated_display %} · updated {{ row.updated_display }}{% endif %}</p>
   {% endif %}
 
   {% if summary.large_items %}
@@ -45,7 +47,7 @@
 
   {% if changes and (changes.removed or changes.removed_custom) %}
   <div class="staff-furniture-block">
-    <h5>Removed since first submission</h5>
+    <h5>Removed since {{ 'the previous list' if row.previous_version else 'first submission' }}</h5>
     <ul>
       {% for item in changes.removed %}<li class="staff-furniture-hl staff-furniture-removed"><span class="staff-furniture-name">{{ item.label }} <small>· {{ item.room }}</small></span><span class="staff-furniture-qty">× {{ item.qty }}</span></li>{% endfor %}
       {% for item in changes.removed_custom %}<li class="staff-furniture-hl staff-furniture-removed"><span class="staff-furniture-name">{{ item.name }}</span><span class="staff-furniture-qty">× {{ item.qty }}</span></li>{% endfor %}

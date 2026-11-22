@@ -60,8 +60,12 @@ _LIST_COLUMNS = (
     "id, public_id, access_token, booking_id, source, status, contact_name, "
     "contact_email, contact_phone, contact_move_date, return_url, content_json, "
     "estimated_m3, item_count, photo_count, created_at, updated_at, submitted_at, "
-    "last_edited_by, enquiry_received_at, enquiry_fetch_count, baseline_json, baseline_at"
+    "last_edited_by, enquiry_received_at, enquiry_fetch_count, baseline_json, baseline_at, "
+    "superseded_by_id, superseded_at, linked_at, link_method"
 )
+# A booking can have several lists over time (a customer re-sent a new one). The current list is
+# the one not replaced by a newer list; older ones stay linked as history.
+_CURRENT_FIRST = "CASE WHEN superseded_by_id IS NULL THEN 0 ELSE 1 END, id DESC"
 
 
 class FurnitureError(ValueError):
@@ -84,7 +88,9 @@ def format_perth(iso_text: Any) -> str:
     return local.strftime("%a %-d %b %Y, %-I:%M %p")
 
 
-def _row_dict(row: Any) -> Optional[Dict[str, Any]]:
+def _row_dict(row: Any, versions: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
+    """List row → view dict. ``versions`` = this list's history (booking-wide when linked);
+    loaded here when not given (pages that show many lists pass them in one query)."""
     if row is None:
         return None
     item = dict(row)
@@ -107,6 +113,7 @@ def _row_dict(row: Any) -> Optional[Dict[str, Any]]:
         except (TypeError, ValueError):
             item["baseline"] = None
     item["baseline_display"] = format_perth(item.get("baseline_at"))
+    _apply_history(item, versions)
     item["changes"] = catalog.compare_to_baseline(item["content"], item["baseline"])
     item["estimated_m3"] = float(item.get("estimated_m3") or 0)
     item["quote_flow"] = is_quote_flow(item)
@@ -215,8 +222,8 @@ def get_for_booking(booking_id: Any) -> Optional[Dict[str, Any]]:
         return None
     with db.get_connection() as conn:
         row = conn.execute(
-            "SELECT {0} FROM furniture_lists WHERE booking_id = ? ORDER BY id LIMIT 1".format(
-                _LIST_COLUMNS
+            "SELECT {0} FROM furniture_lists WHERE booking_id = ? ORDER BY {1} LIMIT 1".format(
+                _LIST_COLUMNS, _CURRENT_FIRST
             ),
             (bid,),
         ).fetchone()
@@ -232,8 +239,8 @@ def map_for_bookings(booking_ids: Iterable[Any]) -> Dict[int, Dict[str, Any]]:
     with db.get_connection() as conn:
         rows = conn.execute(
             "SELECT id, public_id, booking_id, status, estimated_m3, item_count, photo_count, "
-            "updated_at FROM furniture_lists WHERE booking_id IN ({0}) ORDER BY id".format(
-                placeholders
+            "updated_at FROM furniture_lists WHERE booking_id IN ({0}) ORDER BY {1}".format(
+                placeholders, _CURRENT_FIRST
             ),
             tuple(ids),
         ).fetchall()
@@ -385,6 +392,9 @@ def save_content(
             tuple(fields.values()) + (int(row["id"]),),
         )
         conn.commit()
+    if submit:
+        # "Send list" (existing-booking link) = a new version when the content changed.
+        record_version(int(row["id"]), source=editor)
     return get_by_id(row["id"])
 
 
@@ -399,6 +409,8 @@ def set_status(row: Dict[str, Any], status: str, editor: str) -> Dict[str, Any]:
         if status == STATUS_SUBMITTED:
             freeze_baseline(conn, row)
         conn.commit()
+    if status == STATUS_SUBMITTED:
+        record_version(int(row["id"]), source=editor)
     return get_by_id(row["id"])
 
 
@@ -431,16 +443,29 @@ def link_to_booking(list_id: int, booking_id: int) -> Dict[str, Any]:
         )
     with db.get_connection() as conn:
         conn.execute(
-            "UPDATE furniture_lists SET booking_id = ? WHERE id = ?",
-            (int(booking_id), int(row["id"])),
+            "UPDATE furniture_lists SET booking_id = ?, linked_at = ?, link_method = ? WHERE id = ?",
+            (int(booking_id), now_iso(), "office", int(row["id"])),
         )
+        _adopt_versions(conn, int(row["id"]), int(booking_id))
         conn.commit()
     return get_by_id(row["id"])
 
 
 def unlink(list_id: int) -> None:
     with db.get_connection() as conn:
-        conn.execute("UPDATE furniture_lists SET booking_id = NULL WHERE id = ?", (int(list_id),))
+        conn.execute(
+            "UPDATE furniture_lists SET booking_id = NULL, superseded_by_id = NULL, superseded_at = '', "
+            "link_method = '' WHERE id = ?",
+            (int(list_id),),
+        )
+        # Its history leaves the booking with it; lists it had replaced become current again.
+        conn.execute(
+            "UPDATE furniture_list_versions SET booking_id = NULL WHERE list_id = ?", (int(list_id),)
+        )
+        conn.execute(
+            "UPDATE furniture_lists SET superseded_by_id = NULL, superseded_at = '' WHERE superseded_by_id = ?",
+            (int(list_id),),
+        )
         conn.commit()
 
 
@@ -448,24 +473,466 @@ def delete_list(list_id: int) -> None:
     with db.get_connection() as conn:
         conn.execute("DELETE FROM furniture_list_photos WHERE list_id = ?", (int(list_id),))
         conn.execute("DELETE FROM furniture_lists WHERE id = ?", (int(list_id),))
+        # A list it had replaced becomes current again. Its versions are kept (history).
+        conn.execute(
+            "UPDATE furniture_lists SET superseded_by_id = NULL, superseded_at = '' WHERE superseded_by_id = ?",
+            (int(list_id),),
+        )
         conn.commit()
 
 
 def auto_link_from_booking_text(booking: Any) -> Optional[Dict[str, Any]]:
-    """Link an unlinked list whose FL id appears in the booking notes (website enquiries)."""
-    data = dict(booking)
-    if get_for_booking(data["id"]):
+    """Kept for the booking page: link lists named in the notes (see ``auto_link_for_booking``)."""
+    linked = auto_link_for_booking(booking)
+    return linked[0] if linked else None
+
+
+# ---------------------------------------------------------------- versions (history)
+#
+# Every time a list is sent (website enquiry, "Send list", office "Submitted") its content is kept
+# as a version, unless it is the same as the latest version (no duplicates). Versions are never
+# deleted. Once a list is linked, its versions carry the booking id, so a booking's history also
+# covers an older list the customer replaced with a new one.
+
+def _version_dicts(rows: Iterable[Any]) -> List[Dict[str, Any]]:
+    out = []
+    for raw in rows:
+        item = dict(raw)
+        try:
+            item["content"] = catalog.sanitize_content(json.loads(item.get("content_json") or "{}"), keep_units=True)
+        except (TypeError, ValueError):
+            item["content"] = catalog.sanitize_content({})
+        item["created_display"] = format_perth(item.get("created_at"))
+        item["estimated_m3"] = float(item.get("estimated_m3") or 0)
+        out.append(item)
+    return out
+
+
+_VERSION_COLUMNS = (
+    "id, list_id, booking_id, version_no, content_json, content_hash, estimated_m3, item_count, "
+    "source, created_at"
+)
+
+
+def versions_for(list_id: Any = None, booking_id: Any = None) -> List[Dict[str, Any]]:
+    """History oldest → newest: the booking's (all its lists) when ``booking_id``, else the list's."""
+    if booking_id:
+        sql, args = "booking_id = ?", (int(booking_id),)
+    elif list_id:
+        sql, args = "list_id = ?", (int(list_id),)
+    else:
+        return []
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT {0} FROM furniture_list_versions WHERE {1} ORDER BY created_at, id".format(_VERSION_COLUMNS, sql),
+            args,
+        ).fetchall()
+    return _version_dicts(rows)
+
+
+def _versions_by_booking(booking_ids: Iterable[int], conn=None) -> Dict[int, List[Dict[str, Any]]]:
+    """History for many bookings in one query (pass ``conn`` to reuse an open connection)."""
+    ids = sorted({int(b) for b in booking_ids})
+    out: Dict[int, List[Dict[str, Any]]] = {b: [] for b in ids}
+    if not ids:
+        return out
+    if conn is None:
+        with db.get_connection() as own:
+            return _versions_by_booking(ids, own)
+    rows = conn.execute(
+        "SELECT {0} FROM furniture_list_versions WHERE booking_id IN ({1}) ORDER BY created_at, id".format(
+            _VERSION_COLUMNS, ",".join("?" for _ in ids)
+        ),
+        tuple(ids),
+    ).fetchall()
+    for item in _version_dicts(rows):
+        out.setdefault(int(item["booking_id"]), []).append(item)
+    return out
+
+
+def _apply_history(item: Dict[str, Any], versions: Optional[List[Dict[str, Any]]]) -> None:
+    """Compare the list with the version before it: what changed in the latest update.
+
+    The previous version is the second-newest when the list still equals the newest one, else the
+    newest (the list was edited after it was last sent). Lists without history keep the old
+    "first submitted version" comparison.
+    """
+    if versions is None:
+        versions = versions_for(item.get("id"), item.get("booking_id"))
+    item["versions"] = versions
+    item["version_count"] = len(versions)
+    item["previous_version"] = None
+    item["diff"] = catalog.version_diff(None, item["content"])
+    item["last_sent_display"] = versions[-1]["created_display"] if versions else ""
+    if not versions:
+        return
+    current_hash = catalog.content_hash(item["content"])
+    if versions[-1]["content_hash"] == current_hash:
+        previous = versions[-2] if len(versions) >= 2 else None
+    else:
+        previous = versions[-1]
+    if previous is None:
+        # Sent once and unchanged since: compared with itself (no changes, nothing yellow).
+        item["baseline"] = versions[-1]["content"]
+        item["baseline_display"] = versions[-1]["created_display"]
+        return
+    item["previous_version"] = previous
+    item["baseline"] = previous["content"]
+    item["baseline_display"] = previous["created_display"]
+    item["diff"] = catalog.version_diff(previous["content"], item["content"])
+    item["diff"]["texts"] = [catalog.diff_line_text(line) for line in item["diff"]["lines"]]
+
+
+def record_version(list_id: int, source: str) -> Optional[Dict[str, Any]]:
+    """Keep the list's current content as a new version. None when it equals the latest version."""
+    with db.get_connection() as conn:
+        raw = conn.execute(
+            "SELECT id, booking_id, content_json FROM furniture_lists WHERE id = ?", (int(list_id),)
+        ).fetchone()
+        if raw is None:
+            return None
+        row = dict(raw)
+        try:
+            content = catalog.sanitize_content(json.loads(row.get("content_json") or "{}"), keep_units=True)
+        except (TypeError, ValueError):
+            return None
+        if not catalog.has_content(content):
+            return None
+        digest = catalog.content_hash(content)
+        booking_id = row.get("booking_id")
+        if booking_id:
+            scope_sql, scope_args = "booking_id = ?", (int(booking_id),)
+        else:
+            scope_sql, scope_args = "list_id = ?", (int(list_id),)
+        latest = conn.execute(
+            "SELECT content_hash, version_no FROM furniture_list_versions WHERE {0} "
+            "ORDER BY created_at DESC, id DESC LIMIT 1".format(scope_sql),
+            scope_args,
+        ).fetchone()
+        if latest is not None and dict(latest)["content_hash"] == digest:
+            return None
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM furniture_list_versions WHERE {0}".format(scope_sql), scope_args
+        ).fetchone()
+        summary = catalog.summarize(content)
+        now = now_iso()
+        conn.execute(
+            "INSERT INTO furniture_list_versions (list_id, booking_id, version_no, content_json, content_hash, "
+            "estimated_m3, item_count, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                int(list_id),
+                int(booking_id) if booking_id else None,
+                int(dict(count)["n"] or 0) + 1,
+                json.dumps(content, ensure_ascii=False),
+                digest,
+                summary["estimated_m3"],
+                summary["item_count"],
+                (source or "")[:40],
+                now,
+            ),
+        )
+        conn.commit()
+    return {"list_id": int(list_id), "content_hash": digest, "created_at": now}
+
+
+def list_changed_since_last_version(row: Dict[str, Any]) -> bool:
+    """True when the list differs from its own latest version (or has none yet)."""
+    versions = versions_for(list_id=row["id"])
+    if not versions:
+        return catalog.has_content(row["content"])
+    return versions[-1]["content_hash"] != catalog.content_hash(row["content"])
+
+
+def _adopt_versions(conn, list_id: int, booking_id: int) -> None:
+    """A list was linked: its versions join the booking's history (an identical latest version
+    is not repeated, so the same list sent twice never shows as two updates)."""
+    latest = conn.execute(
+        "SELECT content_hash FROM furniture_list_versions WHERE booking_id = ? "
+        "ORDER BY created_at DESC, id DESC LIMIT 1",
+        (int(booking_id),),
+    ).fetchone()
+    latest_hash = dict(latest)["content_hash"] if latest is not None else None
+    rows = conn.execute(
+        "SELECT id, content_hash FROM furniture_list_versions WHERE list_id = ? AND booking_id IS NULL "
+        "ORDER BY created_at, id",
+        (int(list_id),),
+    ).fetchall()
+    for raw in rows:
+        version = dict(raw)
+        if version["content_hash"] == latest_hash:
+            continue  # same content the booking already has: stays in the list's own history only
+        conn.execute(
+            "UPDATE furniture_list_versions SET booking_id = ? WHERE id = ?", (int(booking_id), int(version["id"]))
+        )
+        latest_hash = version["content_hash"]
+
+
+def backfill_versions(conn) -> int:
+    """Lists sent before history existed: version 1 = first submitted version, then the current
+    list if it differs. Runs on boot; only touches lists that have no versions yet."""
+    rows = conn.execute(
+        "SELECT f.id, f.booking_id, f.content_json, f.baseline_json, f.baseline_at, f.submitted_at, "
+        "f.updated_at FROM furniture_lists f WHERE f.status = ? AND NOT EXISTS "
+        "(SELECT 1 FROM furniture_list_versions v WHERE v.list_id = f.id)",
+        (STATUS_SUBMITTED,),
+    ).fetchall()
+    added = 0
+    for raw in rows:
+        row = dict(raw)
+        snapshots = []
+        for text, at, source in (
+            (row.get("baseline_json"), row.get("baseline_at") or row.get("submitted_at"), "first submitted"),
+            (row.get("content_json"), row.get("updated_at"), "before history"),
+        ):
+            if not text:
+                continue
+            try:
+                content = catalog.sanitize_content(json.loads(text), keep_units=True)
+            except (TypeError, ValueError):
+                continue
+            if not catalog.has_content(content):
+                continue
+            digest = catalog.content_hash(content)
+            if snapshots and snapshots[-1][1] == digest:
+                continue
+            snapshots.append((content, digest, at or now_iso(), source))
+        for number, (content, digest, at, source) in enumerate(snapshots, start=1):
+            summary = catalog.summarize(content)
+            conn.execute(
+                "INSERT INTO furniture_list_versions (list_id, booking_id, version_no, content_json, "
+                "content_hash, estimated_m3, item_count, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    int(row["id"]),
+                    int(row["booking_id"]) if row.get("booking_id") else None,
+                    number,
+                    json.dumps(content, ensure_ascii=False),
+                    digest,
+                    summary["estimated_m3"],
+                    summary["item_count"],
+                    source,
+                    at,
+                ),
+            )
+            added += 1
+    return added
+
+
+# ---------------------------------------------------------------- automatic linking
+#
+# Safety rules (no wrong customer):
+# * a list already linked to a booking is never moved to another booking automatically;
+# * only website lists (flow A) are linked automatically; existing-booking lists already have one;
+# * an FL number in the booking is not enough when the list's own phone / email clearly belong to
+#   someone else;
+# * contact matching needs the same email or mobile, the same move date when the list has one, and
+#   exactly ONE active booking for that contact — otherwise nothing is linked (office links by hand);
+# * a customer name alone never links anything.
+
+LINK_WINDOW_DAYS = 120
+
+
+def _norm_email(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return text if "@" in text else ""
+
+
+def _norm_phone(value: Any) -> str:
+    digits = re.sub(r"\D", "", str(value or ""))
+    if digits.startswith("61") and len(digits) >= 11:
+        digits = "0" + digits[2:]
+    return digits[-9:] if len(digits) >= 8 else ""
+
+
+def _contact_matches(row: Dict[str, Any], booking: Dict[str, Any]) -> bool:
+    email, phone = _norm_email(row.get("contact_email")), _norm_phone(row.get("contact_phone"))
+    return bool(
+        (email and email == _norm_email(booking.get("email")))
+        or (phone and phone == _norm_phone(booking.get("phone")))
+    )
+
+
+def contact_conflict(row: Dict[str, Any], booking: Dict[str, Any]) -> bool:
+    """The list names a phone / email and the booking has them too, but none of them match."""
+    pairs = [
+        (_norm_email(row.get("contact_email")), _norm_email(booking.get("email"))),
+        (_norm_phone(row.get("contact_phone")), _norm_phone(booking.get("phone"))),
+    ]
+    comparable = [(a, b) for a, b in pairs if a and b]
+    return bool(comparable) and not any(a == b for a, b in comparable)
+
+
+def _move_date_ok(row: Dict[str, Any], booking: Dict[str, Any]) -> bool:
+    wanted = str(row.get("contact_move_date") or "").strip()
+    have = str(booking.get("move_date") or "").strip()[:10]
+    return not wanted or not have or wanted == have
+
+
+def _activity_at(row: Dict[str, Any]) -> str:
+    return max(
+        str(row.get("enquiry_received_at") or ""),
+        str(row.get("submitted_at") or ""),
+        str(row.get("updated_at") or ""),
+    )
+
+
+def link_as_update(row: Dict[str, Any], booking_id: int, method: str) -> Optional[Dict[str, Any]]:
+    """Link a list to a booking automatically. If the booking already has a list, the newer of the
+    two becomes current and the other stays linked as history. Never moves a list between bookings."""
+    if row.get("booking_id"):
+        return row if int(row["booking_id"]) == int(booking_id) else None
+    current = get_for_booking(booking_id)
+    now = now_iso()
+    with db.get_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE furniture_lists SET booking_id = ?, linked_at = ?, link_method = ? "
+            "WHERE id = ? AND booking_id IS NULL",
+            (int(booking_id), now, method[:60], int(row["id"])),
+        )
+        if not (cursor.rowcount or 0):
+            conn.commit()
+            return None  # linked elsewhere meanwhile
+        if current and int(current["id"]) != int(row["id"]):
+            if _activity_at(row) >= _activity_at(current):
+                conn.execute(
+                    "UPDATE furniture_lists SET superseded_by_id = ?, superseded_at = ? WHERE id = ?",
+                    (int(row["id"]), now, int(current["id"])),
+                )
+            else:
+                conn.execute(
+                    "UPDATE furniture_lists SET superseded_by_id = ?, superseded_at = ? WHERE id = ?",
+                    (int(current["id"]), now, int(row["id"])),
+                )
+        _adopt_versions(conn, int(row["id"]), int(booking_id))
+        conn.commit()
+    return get_by_id(row["id"])
+
+
+def public_ids_in(text: Any) -> List[str]:
+    seen: List[str] = []
+    for match in PUBLIC_ID_RE.finditer(str(text or "")):
+        public_id = "FL-{0}".format(match.group(1).upper())
+        if public_id not in seen:
+            seen.append(public_id)
+    return seen
+
+
+def _today_iso() -> str:
+    return datetime.now(ZoneInfo(config.TIMEZONE)).date().isoformat()
+
+
+def _active_bookings_for_contact(email: str, phone: str) -> List[Dict[str, Any]]:
+    """Not-cancelled bookings from today on whose email or mobile is this contact."""
+    if not email and not phone:
+        return []
+    clauses, args = [], [_today_iso()]
+    if email:
+        clauses.append("LOWER(email) = ?")
+        args.append(email)
+    if phone:
+        clauses.append("phone LIKE ?")
+        args.append("%" + phone[-6:])
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, customer_name, email, phone, move_date, status FROM bookings "
+            "WHERE move_date >= ? AND COALESCE(status, '') <> 'Cancelled' AND ({0})".format(" OR ".join(clauses)),
+            tuple(args),
+        ).fetchall()
+    out = []
+    for raw in rows:
+        booking = dict(raw)
+        booking["move_date"] = str(booking.get("move_date") or "")[:10]
+        if (email and _norm_email(booking.get("email")) == email) or (
+            phone and _norm_phone(booking.get("phone")) == phone
+        ):
+            out.append(booking)
+    return out
+
+
+def auto_link_list(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """A website list was just sent: link it to the customer's booking when exactly one active
+    booking has the same email / mobile (and move date, when the list gives one)."""
+    if not row or row.get("booking_id") or row.get("source") != SOURCE_WEBSITE:
         return None
-    public_id = normalize_public_id(data.get("notes"))
-    if not public_id:
+    email, phone = _norm_email(row.get("contact_email")), _norm_phone(row.get("contact_phone"))
+    candidates = [b for b in _active_bookings_for_contact(email, phone) if _move_date_ok(row, b)]
+    if len(candidates) != 1:
         return None
-    row = get_by_public_id(public_id)
-    if not row or row.get("booking_id"):
-        return None
+    return link_as_update(row, int(candidates[0]["id"]), "customer contact")
+
+
+def auto_link_for_booking(booking: Any, extra_text: str = "") -> List[Dict[str, Any]]:
+    """A booking was created / saved: link website lists that belong to it.
+
+    1. FL numbers in its notes (or ``extra_text``, e.g. the email thread it came from);
+    2. otherwise a recently sent, unlinked website list with the same email / mobile, when this
+       booking is the only active booking for that contact.
+    """
+    data = dict(booking or {})
+    if not data.get("id"):
+        return []
+    booking_id = int(data["id"])
+    linked: List[Dict[str, Any]] = []
+    for public_id in public_ids_in("{0}\n{1}".format(data.get("notes") or "", extra_text or "")):
+        row = get_by_public_id(public_id)
+        if not row or row.get("booking_id") or row.get("source") != SOURCE_WEBSITE:
+            continue
+        if contact_conflict(row, data):
+            continue
+        result = link_as_update(row, booking_id, "FL number in booking")
+        if result:
+            linked.append(result)
+    if linked or str(data.get("status") or "") == "Cancelled":
+        return linked
+    email, phone = _norm_email(data.get("email")), _norm_phone(data.get("phone"))
+    if not email and not phone:
+        return linked
+    cutoff = datetime.fromtimestamp(
+        datetime.now(timezone.utc).timestamp() - LINK_WINDOW_DAYS * 86400, timezone.utc
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT {0} FROM furniture_lists WHERE booking_id IS NULL AND source = ? AND status = ? "
+            "AND updated_at >= ? ORDER BY id".format(_LIST_COLUMNS),
+            (SOURCE_WEBSITE, STATUS_SUBMITTED, cutoff),
+        ).fetchall()
+    for raw in rows:
+        row = dict(raw)
+        if not _contact_matches(row, data) or not _move_date_ok(row, data):
+            continue
+        others = [
+            b for b in _active_bookings_for_contact(
+                _norm_email(row.get("contact_email")), _norm_phone(row.get("contact_phone"))
+            )
+            if int(b["id"]) != booking_id and _move_date_ok(row, b)
+        ]
+        if others:
+            continue  # the same customer has another booking: the office decides
+        result = link_as_update(_row_dict(row), booking_id, "customer contact")
+        if result:
+            linked.append(result)
+    return linked
+
+
+def history_lists_for_booking(booking_id: Any) -> List[Dict[str, Any]]:
+    """Older lists of this booking that a newer list replaced (shown as history)."""
     try:
-        return link_to_booking(row["id"], int(data["id"]))
-    except FurnitureError:
-        return None
+        bid = int(booking_id)
+    except (TypeError, ValueError):
+        return []
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, public_id, status, estimated_m3, item_count, photo_count, updated_at, superseded_at "
+            "FROM furniture_lists WHERE booking_id = ? AND superseded_by_id IS NOT NULL ORDER BY id DESC",
+            (bid,),
+        ).fetchall()
+    out = []
+    for raw in rows:
+        item = dict(raw)
+        item["status_label"] = STATUS_LABELS.get(item.get("status"), "Not started")
+        item["updated_display"] = format_perth(item.get("updated_at"))
+        item["superseded_display"] = format_perth(item.get("superseded_at"))
+        out.append(item)
+    return out
 
 
 # ---------------------------------------------------------------- photos
@@ -670,6 +1137,12 @@ def staff_card_summary(row: Dict[str, Any]) -> Dict[str, Any]:
         "has_notes": bool(summary["notes"].strip()),
         "changes_count": int((row.get("changes") or {}).get("count") or 0),
         "photo_count": int(row.get("photo_count") or 0),
+        # "Furniture List Updated": the customer sent a changed list after an earlier one.
+        "updated": bool(row.get("previous_version") and (row.get("diff") or {}).get("count")),
+        "diff_texts": list((row.get("diff") or {}).get("texts") or []),
+        "notes_changed": bool((row.get("diff") or {}).get("notes_changed")),
+        "last_sent_display": row.get("last_sent_display") or "",
+        "previous_display": (row.get("previous_version") or {}).get("created_display") or "",
     }
 
 
@@ -699,19 +1172,21 @@ def attach_staff_links(jobs: List[Dict[str, Any]]) -> None:
     """
     ids = sorted({int(job["id"]) for job in jobs if str(job.get("id") or "").isdigit()})
     rows: Dict[int, Dict[str, Any]] = {}
+    history: Dict[int, List[Dict[str, Any]]] = {}
     if ids:
         placeholders = ",".join("?" for _ in ids)
         with db.get_connection() as conn:
             found = conn.execute(
-                "SELECT {0} FROM furniture_lists WHERE booking_id IN ({1}) ORDER BY id".format(
-                    _LIST_COLUMNS, placeholders
+                "SELECT {0} FROM furniture_lists WHERE booking_id IN ({1}) ORDER BY {2}".format(
+                    _LIST_COLUMNS, placeholders, _CURRENT_FIRST
                 ),
                 tuple(ids),
             ).fetchall()
-        for raw in found:
-            bid = int(dict(raw)["booking_id"])
-            if bid not in rows:
-                rows[bid] = raw
+            for raw in found:
+                bid = int(dict(raw)["booking_id"])
+                if bid not in rows:
+                    rows[bid] = raw
+            history = _versions_by_booking(rows.keys(), conn)
     tokens: Dict[int, str] = {}
     for job in jobs:
         job["furniture"] = None
@@ -722,7 +1197,7 @@ def attach_staff_links(jobs: List[Dict[str, Any]]) -> None:
         if isinstance(raw, dict) and "content" in raw:
             row = raw
         else:
-            row = _row_dict(raw)
+            row = _row_dict(raw, history.get(bid, []))
             rows[bid] = row
         if row.get("status") == STATUS_NOT_STARTED or not catalog.has_content(row["content"]):
             continue

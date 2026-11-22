@@ -1,0 +1,20 @@
+{# "Furniture List Updated": what changed compared with the previous version the customer sent.
+   Needs `f` = a furniture list row (furniture_lists._row_dict). Optional `compact` (Staff Portal card: first 5 lines). #}
+{% set d = f.diff if f and f.diff else none %}
+{% if f and f.previous_version and d and d.count %}
+<div class="furniture-update" role="note">
+  <p class="furniture-update-head">
+    <span class="furniture-update-badge">Furniture List Updated</span>
+    <span class="furniture-update-when">{{ f.last_sent_display or f.updated_display }}{% if f.previous_version.created_display %} · compared with {{ f.previous_version.created_display }}{% endif %}</span>
+  </p>
+  <ul class="furniture-update-lines">
+    {% set shown = d.texts[:5] if compact else d.texts %}
+    {% for text in shown %}<li>{{ text }}</li>{% endfor %}
+    {% if compact and d.texts|length > 5 %}<li class="furniture-update-more">+{{ d.texts|length - 5 }} more — see the list</li>{% endif %}
+    {% if d.notes_changed %}<li>Notes changed</li>{% endif %}
+  </ul>
+  {% if not compact and d.m3_before is not none and d.m3_before != d.m3_after %}
+  <p class="furniture-update-m3">Approx. volume {{ '%.1f'|format(d.m3_before) }} → {{ '%.1f'|format(d.m3_after) }} m³</p>
+  {% endif %}
+</div>
+{% endif %}

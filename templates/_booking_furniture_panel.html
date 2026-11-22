@@ -9,8 +9,31 @@
     <div><dt>Items / photos</dt><dd>{{ f.item_count }} item{{ '' if f.item_count == 1 else 's' }} · {{ f.photo_count }} photo{{ '' if f.photo_count == 1 else 's' }}</dd></div>
     <div><dt>Reference</dt><dd>{{ f.public_id }} · <a href="{{ url_for('office_furniture_pdf', list_id=f.id) }}" target="_blank" rel="noopener">PDF</a></dd></div>
   </dl>
-  {% if f.changes and f.changes.active and f.changes.count %}
+  {% if f.previous_version %}
+  {% include '_furniture_update_summary.html' %}
+  {% elif f.changes and f.changes.active and f.changes.count %}
   <p class="furniture-changed-note">Updated after first submission: {{ f.changes.count }} change{{ '' if f.changes.count == 1 else 's' }} (shown in yellow in the list and PDF).</p>
+  {% endif %}
+  {% if f.link_method and f.link_method != 'office' %}
+  <p class="hint">Linked automatically ({{ 'FL number in the booking' if f.link_method == 'FL number in booking' else 'same customer email / mobile' }}).</p>
+  {% endif %}
+  {% if f.version_count > 1 or furniture_history_lists %}
+  <details class="furniture-history">
+    <summary>List history ({{ f.version_count }} version{{ '' if f.version_count == 1 else 's' }}{% if furniture_history_lists %}, {{ furniture_history_lists|length }} earlier list{{ '' if furniture_history_lists|length == 1 else 's' }}{% endif %})</summary>
+    <ol class="furniture-history-versions" reversed>
+      {% for v in f.versions|reverse %}
+      <li><strong>{{ v.created_display }}</strong> · {{ v.item_count }} item{{ '' if v.item_count == 1 else 's' }} · ~{{ '%.1f'|format(v.estimated_m3) }} m³ <span class="muted">({{ v.source or 'sent' }})</span>{% if loop.first %} <span class="muted">— latest</span>{% endif %}</li>
+      {% endfor %}
+    </ol>
+    {% if furniture_history_lists %}
+    <p class="hint">Earlier lists from this customer (replaced by {{ f.public_id }}, kept as history):</p>
+    <ul class="furniture-history-lists">
+      {% for old in furniture_history_lists %}
+      <li><a href="{{ url_for('office_furniture_list', list_id=old.id) }}">{{ old.public_id }}</a> · {{ old.item_count }} items · ~{{ '%.1f'|format(old.estimated_m3 or 0) }} m³ · replaced {{ old.superseded_display }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </details>
   {% endif %}
   {% else %}
   <p class="hint">Status: <span class="furniture-status furniture-status-not_started">Not started</span>{% if f %} · link created ({{ f.public_id }}){% endif %}</p>
@@ -22,7 +45,7 @@
   </div>
   <input type="text" class="furniture-copy-fallback" readonly hidden aria-label="Customer furniture list link">
   {% if not f or f.status == 'not_started' %}
-  <p class="hint furniture-attach-hint">Customer already made a list on the website? Open it from <a href="{{ url_for('furniture_lists_index') }}">Furniture lists</a> (search the FL reference) and use “Link to booking #{{ booking.id }}”. Lists are also linked automatically when the booking notes contain the FL reference.</p>
+  <p class="hint furniture-attach-hint">Customer already made a list on the website? Open it from <a href="{{ url_for('furniture_lists_index') }}">Furniture lists</a> (search the FL reference) and use “Link to booking #{{ booking.id }}”. Lists are linked automatically when the booking notes contain the FL reference, or when the list was sent with this customer’s email / mobile and this is their only upcoming booking.</p>
   {% endif %}
 </section>
 <script>

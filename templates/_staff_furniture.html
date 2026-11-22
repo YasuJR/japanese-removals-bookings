@@ -7,7 +7,7 @@
     <span class="staff-furniture-kicker">Furniture</span>
     <strong class="staff-furniture-count">{{ fl.item_count }} item{{ '' if fl.item_count == 1 else 's' }}</strong>
     {% if fl.estimated_m3 %}<span class="staff-furniture-m3">~{{ '%.1f'|format(fl.estimated_m3) }} m³</span>{% endif %}
-    {% if fl.changes_count %}<span class="staff-furniture-updated">Updated</span>{% endif %}
+    {% if fl.updated %}<span class="staff-furniture-updated">Furniture List Updated</span>{% elif fl.changes_count %}<span class="staff-furniture-updated">Updated</span>{% endif %}
     {% if fl.status != 'submitted' %}<span class="staff-furniture-status">{{ fl.status_label }}</span>{% endif %}
   </p>
   {% if fl.categories %}
@@ -16,6 +16,16 @@
   </ul>
   {% endif %}
   {% if fl.has_notes %}<p class="staff-furniture-hasnote">Has furniture note</p>{% endif %}
+  {% if fl.updated %}
+  <div class="staff-furniture-changes">
+    <p class="staff-furniture-changes-when">Updated {{ fl.last_sent_display }}{% if fl.previous_display %} · was {{ fl.previous_display }}{% endif %}</p>
+    <ul>
+      {% for text in fl.diff_texts[:5] %}<li>{{ text }}</li>{% endfor %}
+      {% if fl.diff_texts|length > 5 %}<li>+{{ fl.diff_texts|length - 5 }} more in the list</li>{% endif %}
+      {% if fl.notes_changed %}<li>Notes changed</li>{% endif %}
+    </ul>
+  </div>
+  {% endif %}
   <details class="staff-furniture-details" data-panel-url="{{ url_for('staff_furniture_panel', token=fl.token) }}">
     <summary class="staff-job-btn staff-furniture-toggle"><span class="staff-furniture-open-label">View Furniture List</span><span class="staff-furniture-close-label">Hide Furniture List</span></summary>
     <div class="staff-furniture-panel" aria-live="polite">

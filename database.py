@@ -302,6 +302,18 @@ def _ensure_wg_stops_table(conn) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_wg_stops_booking ON wg_stops(booking_id)")
 
 
+def _backfill_furniture_versions(conn) -> None:
+    """Give lists sent before version history existed their first version(s). Idempotent."""
+    import furniture_lists
+
+    try:
+        added = furniture_lists.backfill_versions(conn)
+        if added:
+            logger.info("Furniture list history: %s version(s) created for older lists", added)
+    except Exception:  # never block boot on history
+        logger.exception("Furniture list version backfill failed")
+
+
 def _ensure_furniture_list_tables(conn) -> None:
     """Customer furniture lists (furniture_lists.py) and their photos."""
     pg = db_backend.is_postgres()
@@ -371,9 +383,41 @@ def _ensure_furniture_list_tables(conn) -> None:
         # First submitted version; later changes are shown in yellow (office, staff, PDF).
         ("baseline_json", "TEXT NOT NULL DEFAULT ''"),
         ("baseline_at", "TEXT NOT NULL DEFAULT ''"),
+        # A newer list from the same customer replaced this one on its booking (kept as history).
+        ("superseded_by_id", "INTEGER"),
+        ("superseded_at", "TEXT NOT NULL DEFAULT ''"),
+        # How the list got its booking: office / FL number in booking / customer contact.
+        ("linked_at", "TEXT NOT NULL DEFAULT ''"),
+        ("link_method", "TEXT NOT NULL DEFAULT ''"),
     ):
         if column not in existing:
             conn.execute("ALTER TABLE furniture_lists ADD COLUMN {0} {1}".format(column, ddl))
+    # Every submitted version of a list (history + "what changed since last time"). Never deleted.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS furniture_list_versions (
+            id {pk},
+            list_id INTEGER NOT NULL,
+            booking_id INTEGER,
+            version_no INTEGER NOT NULL DEFAULT 1,
+            content_json TEXT NOT NULL DEFAULT '{{}}',
+            content_hash TEXT NOT NULL DEFAULT '',
+            estimated_m3 {real} NOT NULL DEFAULT 0,
+            item_count INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """.format(
+            pk="SERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT",
+            real="DOUBLE PRECISION" if pg else "REAL",
+        )
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_furniture_list_versions_list ON furniture_list_versions(list_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_furniture_list_versions_booking ON furniture_list_versions(booking_id)"
+    )
     # Log of website → app PDF requests (/api/enquiry-list/<FL>.pdf), also used for rate limiting.
     conn.execute(
         """
@@ -916,6 +960,7 @@ def init_db() -> None:
                 _ensure_star_point_history_table(conn)
                 _ensure_booking_crew_hours_table(conn)
                 _ensure_furniture_list_tables(conn)
+                _backfill_furniture_versions(conn)
                 _ensure_wg_stops_table(conn)
                 _ensure_gmail_confirmations_table(conn)
                 _ensure_invoice_sequence(conn)
@@ -1103,6 +1148,7 @@ def init_db() -> None:
         _ensure_star_point_history_table(conn)
         _ensure_booking_crew_hours_table(conn)
         _ensure_furniture_list_tables(conn)
+        _backfill_furniture_versions(conn)
         _ensure_wg_stops_table(conn)
         _ensure_gmail_confirmations_table(conn)
         _ensure_invoice_sequence(conn)

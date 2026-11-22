@@ -10,9 +10,16 @@ Checks so a list can only travel with its own enquiry:
 * only lists created on the website (source=website) — lists made for an existing
   booking (flow B) are never served;
 * a list is claimed by the first enquiry; re-fetches (resend / retry of the same
-  enquiry) are allowed for ENQUIRY_REFETCH_HOURS, after that it is refused (409),
-  so a reference can't be reused with a later, different enquiry;
+  enquiry) are allowed for ENQUIRY_REFETCH_HOURS. After that an unchanged list is
+  refused (409), so a reference can't ride along with a later, different enquiry.
+  A list the customer CHANGED since it was last sent is a re-submission and is
+  served (only the holder of the list's secret link can change it);
 * per-IP rate limits, and every request is logged in furniture_api_log.
+
+Each send keeps a version of the list (furniture_lists.record_version, no duplicates) and links
+the list to the customer's booking when that is certain (furniture_lists.auto_link_list). The
+website may send the enquiry's contact details as optional headers (X-JR-Customer-Email /
+-Phone / -Name / X-JR-Move-Date); they are used for that match and stored on the list.
 """
 
 from __future__ import annotations
@@ -20,6 +27,8 @@ from __future__ import annotations
 import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
+
+import re
 
 import config
 import database as db
@@ -88,15 +97,41 @@ def check_request(ip: str, raw_id: Any, sent_key: Any) -> Tuple[int, str, Option
     if row.get("source") != furniture_lists.SOURCE_WEBSITE:
         return 404, "not a website list", None  # booking-link lists (flow B) are never served
     received = _parse(row.get("enquiry_received_at"))
+    if received and furniture_lists.list_changed_since_last_version(row):
+        return 200, "resubmitted", row
     if received and _now() - received > timedelta(hours=ENQUIRY_REFETCH_HOURS):
         return 409, "already used by an earlier enquiry", row
     return 200, "refetch" if received else "received", row
 
 
-def mark_received(row: Dict[str, Any]) -> None:
-    """First fetch = the enquiry was sent: mark the list Submitted. Later fetches only count."""
+def contact_from_headers(headers: Any) -> Dict[str, str]:
+    """Optional enquiry contact sent by the website (empty values are ignored)."""
+    def text(name: str, limit: int) -> str:
+        return " ".join(str((headers.get(name) if headers is not None else "") or "").split())[:limit]
+
+    move_date = text("X-JR-Move-Date", 10)
+    if move_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", move_date):
+        move_date = ""
+    contact = {
+        "contact_name": text("X-JR-Customer-Name", 120),
+        "contact_email": text("X-JR-Customer-Email", 160),
+        "contact_phone": text("X-JR-Customer-Phone", 40),
+        "contact_move_date": move_date,
+    }
+    return {k: v for k, v in contact.items() if v}
+
+
+def mark_received(row: Dict[str, Any], contact: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """The enquiry was sent: mark the list Submitted (first fetch), keep a version when the list
+    is new or changed, and link it to the customer's booking when certain."""
     now = _iso(_now())
     with db.get_connection() as conn:
+        if contact:
+            assignments = ", ".join("{0} = ?".format(k) for k in contact)
+            conn.execute(
+                "UPDATE furniture_lists SET {0} WHERE id = ?".format(assignments),
+                tuple(contact.values()) + (int(row["id"]),),
+            )
         if row.get("enquiry_received_at"):
             conn.execute(
                 "UPDATE furniture_lists SET enquiry_fetch_count = enquiry_fetch_count + 1 WHERE id = ?",
@@ -110,3 +145,9 @@ def mark_received(row: Dict[str, Any]) -> None:
             )
             furniture_lists.freeze_baseline(conn, row)
         conn.commit()
+    version = furniture_lists.record_version(int(row["id"]), source=EDITOR)
+    fresh = furniture_lists.get_by_id(row["id"])
+    linked = None
+    if fresh and not fresh.get("booking_id"):
+        linked = furniture_lists.auto_link_list(fresh)
+    return {"new_version": bool(version), "linked_booking_id": (linked or {}).get("booking_id")}

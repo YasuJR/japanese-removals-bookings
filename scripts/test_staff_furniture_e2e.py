@@ -177,11 +177,12 @@ def test_case_d_updated_list_shows_latest_and_yellow():
     _submit(b, second)
     html = app.test_client().get("/staff?staff_id={0}&range=today".format(crew_id)).get_data(as_text=True)
     card = _card(html, _name(b))
-    assert "Updated" in card and "Washers / dryers: <strong>1</strong>" in card
+    assert "Furniture List Updated" in card and "Washers / dryers: <strong>1</strong>" in card
+    assert "Queen bed + mattress: 1 → 2 (+1)" in card, "what changed since the previous list"
     panel = _panel(card)
     assert "Large pot plants" in panel and "Bed needs dismantling" not in panel, "latest notes only"
     assert 'class="staff-furniture-hl"' in panel and "was × 1" in panel and "added" in panel
-    assert "Removed since first submission" in panel and "Pot plant (small)" in panel
+    assert "Removed since the previous list" in panel and "Pot plant (small)" in panel
     assert "staff-furniture-note staff-furniture-hl" in panel
     return True
 

@@ -4621,3 +4621,17 @@ button:disabled {
     padding-right: 0.9rem;
   }
 }
+
+/* Furniture list: "Furniture List Updated" summary + history (booking page) */
+.furniture-update { background: #fff8d6; border: 1px solid #e3b341; border-radius: 8px; padding: 0.6rem 0.75rem; margin: 0.6rem 0 0; }
+.furniture-update-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin: 0 0 0.35rem; }
+.furniture-update-badge { font-weight: 800; font-size: 0.85rem; background: #f0b429; color: #3d2c00; border-radius: 999px; padding: 0.12rem 0.6rem; }
+.furniture-update-when { font-size: 0.85rem; color: #6b5300; }
+.furniture-update-lines { margin: 0; padding-left: 1.1rem; }
+.furniture-update-lines li { margin: 0.1rem 0; overflow-wrap: anywhere; }
+.furniture-update-more { color: #6b5300; }
+.furniture-update-m3 { margin: 0.35rem 0 0; font-size: 0.85rem; color: #6b5300; }
+.furniture-history { margin-top: 0.6rem; }
+.furniture-history summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
+.furniture-history-versions, .furniture-history-lists { margin: 0.3rem 0 0; padding-left: 1.4rem; }
+.furniture-history-versions li, .furniture-history-lists li { margin: 0.15rem 0; overflow-wrap: anywhere; }

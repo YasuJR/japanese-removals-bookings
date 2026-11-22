@@ -390,6 +390,11 @@ def _extract(service, msg: Dict[str, Any], ask, today_iso: str) -> Tuple[Dict[st
     customer = parser.customer_address(msg, COMPANY_ADDRESSES)
     context = _older_threads_text(service, customer, msg.get("threadId") or "")
     fields = parser.clean(ask(thread_text, context, today_iso))
+    # Furniture list numbers are copied from the emails as written (website enquiry text), not
+    # from the AI summary, so the list can be linked to the new booking automatically.
+    import furniture_lists
+
+    fields["furniture_list_ids"] = furniture_lists.public_ids_in(thread_text + "\n" + (context or ""))
     if not fields["email"] and customer:
         fields["email"] = customer  # the address we sent the confirmation to
         fields["missing"] = [f for f in fields["missing"] if f != "email"]
@@ -518,6 +523,8 @@ def _notes_text(fields: Dict[str, Any], kind: str) -> str:
         parts.append(fields["notes"])
     if fields.get("furniture"):
         parts.append("Furniture: " + fields["furniture"])
+    for public_id in fields.get("furniture_list_ids") or []:
+        parts.append("Furniture list: " + public_id)
     if kind == "amendment":
         parts.append("Email confirmed a change to an earlier booking that is not in the app — please check.")
     return "\n\n".join(parts)
@@ -568,6 +575,14 @@ def create_check_booking(msg: Dict[str, Any], fields: Dict[str, Any]) -> int:
         "imported_at": _now_iso(),
     }
     db.save_booking_gmail_fields(booking_id, msg.get("threadId") or "", json.dumps(review, ensure_ascii=False))
+    try:
+        import furniture_lists
+
+        row = db.get_booking(booking_id)
+        if row is not None:
+            furniture_lists.auto_link_for_booking(dict(row))
+    except Exception:
+        logger.exception("Furniture list auto-link failed for Gmail booking %s", booking_id)
     return booking_id
 
 

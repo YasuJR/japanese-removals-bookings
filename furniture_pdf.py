@@ -76,11 +76,19 @@ def render_list_pdf(row: Dict[str, Any], photo_count: int) -> bytes:
 
     estimate_line = "数量・体積は概算（推定値）です。 Quantities and volumes are approximate estimates, not a quote."
     story.append(p(estimate_line, small))
+    previous = row.get("previous_version")
+    diff = row.get("diff") or {}
     if has_changes:
-        legend = Table(
-            [[p("黄色 = 初回提出後に変更（{0}件） / Yellow = changed after the first submission ({0})".format(changes["count"]))]],
-            colWidths=[170 * mm],
-        )
+        if previous:
+            rows_ = [[p("Furniture List Updated / 家具リスト更新 — 黄色 = 前回のリスト（{0}）から変更 / "
+                        "Yellow = changed since the previous list ({0})".format(previous.get("created_display") or ""))]]
+            for text in diff.get("texts") or []:
+                rows_.append([p("• " + text)])
+            if diff.get("notes_changed"):
+                rows_.append([p("• Notes changed / メモ変更")])
+        else:
+            rows_ = [[p("黄色 = 初回提出後に変更（{0}件） / Yellow = changed after the first submission ({0})".format(changes["count"]))]]
+        legend = Table(rows_, colWidths=[170 * mm])
         legend.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(YELLOW)), ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#e3b341"))]))
         story += [Spacer(1, 2 * mm), legend]
     story.append(Spacer(1, 2 * mm))
@@ -147,7 +155,11 @@ def render_list_pdf(row: Dict[str, Any], photo_count: int) -> bytes:
     removed = [(r["room"], r["label"], r["qty"]) for r in changes.get("removed") or []]
     removed += [("Other items", r["name"], r["qty"]) for r in changes.get("removed_custom") or []]
     if removed:
-        story.append(p("Removed after first submission / 初回提出後に削除", h2))
+        story.append(p(
+            "Removed since the previous list / 前回のリストから削除" if previous
+            else "Removed after first submission / 初回提出後に削除",
+            h2,
+        ))
         data = [[p("{0} · {1}".format(room, label)), p("was × {0}".format(qty))] for room, label, qty in removed]
         table = Table(data, colWidths=[140 * mm, 30 * mm])
         table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(YELLOW)), ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#e3b341"))]))

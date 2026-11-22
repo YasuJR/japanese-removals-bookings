@@ -1,9 +1,21 @@
-{# Changes since the first submitted version (yellow). Needs `summary` annotated by furniture_catalog.annotate_changes and `row`. #}
+{# Changes since the previous version the customer sent (or, for lists without history, the first
+   submitted version) — yellow. Needs `summary` annotated by furniture_catalog.annotate_changes and `row`. #}
 {% set changes = summary.changes %}
 {% if changes and changes.active and changes.count %}
 <section class="fl-card fl-changes" aria-labelledby="fl-changes-title">
+  {% if row.previous_version %}
+  <h2 id="fl-changes-title">Furniture List Updated <span class="fl-changes-count">{{ changes.count }} change{{ '' if changes.count == 1 else 's' }}</span></h2>
+  <p class="fl-muted">黄色 = 前回のリストから変更 / Yellow = changed since the previous list ({{ row.previous_version.created_display }}){% if row.last_sent_display %} · latest {{ row.last_sent_display }}{% endif %}.</p>
+  {% if row.diff and row.diff.texts %}
+  <ul class="fl-changes-list fl-changes-totals">
+    {% for text in row.diff.texts %}<li class="fl-hl">{{ text }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  <p class="fl-muted">By room:</p>
+  {% else %}
   <h2 id="fl-changes-title">Updated after first submission <span class="fl-changes-count">{{ changes.count }} change{{ '' if changes.count == 1 else 's' }}</span></h2>
   <p class="fl-muted">黄色 = 初回提出後に変更 / Yellow = changed after the first submission{% if row.baseline_display %} ({{ row.baseline_display }}){% endif %}.</p>
+  {% endif %}
   <ul class="fl-changes-list">
     {% for room in summary.rooms %}{% for line in room.lines if line.changed %}
     <li class="fl-hl">{{ room.label }} · {{ line.label }}: {% if line.before_qty %}{{ line.before_qty }} → {{ line.qty }}{% else %}added × {{ line.qty }}{% endif %}</li>

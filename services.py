@@ -1,5 +1,6 @@
 """Run integrations after booking changes."""
 
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 import config
@@ -26,6 +27,8 @@ from integrations import stripe as stripe_service
 import booking_profit
 from integrations import invoice_send as invoice_send_service
 import invoice_numbering
+
+logger = logging.getLogger(__name__)
 
 
 def booking_to_dict(row: Any) -> Dict[str, Any]:
@@ -62,6 +65,19 @@ def _persist_booking_extras(booking_id: int, data: Dict[str, Any]) -> None:
         )
 
 
+def link_furniture_lists(booking: Dict[str, Any]) -> List[str]:
+    """Link the customer's website furniture list(s) to this booking (FL number in the notes, or
+    a certain email / mobile match). Never blocks a save."""
+    try:
+        import furniture_lists
+
+        linked = furniture_lists.auto_link_for_booking(booking)
+    except Exception:
+        logger.exception("Furniture list auto-link failed for booking %s", booking.get("id"))
+        return []
+    return ["Furniture list {0} linked to this booking.".format(row["public_id"]) for row in linked]
+
+
 def after_booking_created(booking_id: int) -> List[str]:
     """Calendar + optional SMS on new booking."""
     messages = []
@@ -69,6 +85,7 @@ def after_booking_created(booking_id: int) -> List[str]:
     if not row:
         return messages
     booking = booking_to_dict(row)
+    messages.extend(link_furniture_lists(booking))
 
     if job_status.display(booking) in ("Pending", job_status.CHECK_TO_CONFIRM):
         return messages
@@ -146,6 +163,7 @@ def after_booking_updated(
     if not row:
         return messages
     booking = booking_to_dict(row)
+    messages.extend(link_furniture_lists(booking))
     pending_to_confirmed = confirmed_automation.is_pending_to_confirmed(
         booking, previous_status
     )

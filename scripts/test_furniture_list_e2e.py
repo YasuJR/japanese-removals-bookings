@@ -288,7 +288,10 @@ def test_website_list_return_link_contact_and_linking():
 
     # Booking created later with the reference in its notes links automatically.
     office = _office_client()
-    booking_id = _booking("Website Booking {0}".format(tag), notes="Quote request.\n\nFurniture list: {0}".format(row["public_id"].lower()))
+    booking_id = db.create_booking(
+        "Website Booking {0}".format(tag), "0400 999 888", "web@example.com", "1 Test St, Perth", "2 Test Ave, Fremantle",
+        "2026-12-01", 2, "Quote request.\n\nFurniture list: {0}".format(row["public_id"].lower()), status="Confirmed",
+    )
     page = office.get("/bookings/{0}".format(booking_id)).get_data(as_text=True)
     assert row["public_id"] in page and "In progress" in page
     assert furniture_lists.get_for_booking(booking_id)["id"] == row["id"]
@@ -708,32 +711,36 @@ def test_changes_after_first_submission_are_yellow():
 
     # Office list page: yellow summary card + rows flagged for the editor.
     page = office.get("/furniture-lists/{0}".format(row["id"])).get_data(as_text=True)
-    assert "Updated after first submission" in page and "7 changes" in page and 'class="fl-hl"' in page
+    assert "Furniture List Updated" in page and "7 changes" in page and 'class="fl-hl"' in page
+    assert "Queen bed + mattress: 1 → 2 (+1)" in page and "Bedside table: 2 → 0 (removed)" in page
     assert "Bedroom 1 · Queen bed + mattress: 1 → 2" in page and "removed (was × 2)" in page
     data = json.loads(re.search(r'id="fl-data">(.*?)</script>', page, re.S).group(1))
     assert data["changes"] == {"r1": {"bed_queen": 1, "washing_machine": 0}, "r2": {"sofa_3": 0}}
     # Customer never sees the highlight.
     cpage = customer.get("/furniture/{0}".format(token)).get_data(as_text=True)
-    assert "Updated after first submission" not in cpage and '"changes": {}' in cpage
+    assert "Furniture List Updated" not in cpage and "Updated after first submission" not in cpage and '"changes": {}' in cpage
     # Booking panel note.
-    assert "Updated after first submission: 7 changes" in office.get("/bookings/{0}".format(booking_id)).get_data(as_text=True)
+    panel = office.get("/bookings/{0}".format(booking_id)).get_data(as_text=True)
+    assert "Furniture List Updated" in panel and "Queen bed + mattress: 1 → 2 (+1)" in panel and "List history (2 versions" in panel
     # Staff view.
     staff_html = app.test_client().get("/staff/furniture/{0}".format(furniture_lists.staff_link_token(booking_id))).get_data(as_text=True)
-    assert "Updated after first submission" in staff_html and staff_html.count('class="fl-hl"') >= 5, staff_html.count('class="fl-hl"')
+    assert "Furniture List Updated" in staff_html and staff_html.count('class="fl-hl"') >= 5, staff_html.count('class="fl-hl"')
     assert "was × 1" in staff_html
     # PDF (office and staff) with yellow fill and the change notes.
     pdf = office.get("/furniture-lists/{0}/list.pdf".format(row["id"]))
     assert pdf.status_code == 200 and pdf.data[:4] == b"%PDF" and _has_yellow(pdf.data)
     text = _pdf_text(pdf.data)
-    for needle in ("Yellow = changed after the first submission (7)", "was × 1", "Removed after first submission",
+    for needle in ("Yellow = changed since the previous list", "Queen bed + mattress: 1 → 2 (+1)", "was × 1", "Removed since the previous list",
                    "Bedside table", "Old clock", "Surfboard", "changed / 変更あり"):
         assert needle in text, (needle, text[:600])
     spdf = app.test_client().get("/staff/furniture/{0}/list.pdf".format(furniture_lists.staff_link_token(booking_id)))
     assert spdf.status_code == 200 and _has_yellow(spdf.data)
     assert app.test_client().get("/furniture-lists/{0}/list.pdf".format(row["id"])).status_code == 302, "office PDF needs login"
-    # Further updates keep comparing with the FIRST submitted version.
+    # Since 2026-11-22 changes are compared with the PREVIOUS version sent (not the first): going
+    # back to the first content is itself a change against the latest version.
     customer.post("/furniture/{0}/save".format(token), json={"content": first})
-    assert furniture_lists.get_for_booking(booking_id)["changes"]["count"] == 0
+    again = furniture_lists.get_for_booking(booking_id)
+    assert again["changes"]["count"] == 7 and "Queen bed + mattress: 2 → 1 (-1)" in again["diff"]["texts"], again["diff"]
     return True
 
 

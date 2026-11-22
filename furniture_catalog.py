@@ -14,6 +14,8 @@ Each room stores the m³ per item at the time the item was added
 lists that already contain that item.
 """
 
+import hashlib
+import json
 from typing import Any, Dict, List, Optional, Tuple
 
 import furniture_volume_refs as refs
@@ -562,3 +564,81 @@ def annotate_changes(summary: Dict[str, Any], changes: Dict[str, Any]) -> Dict[s
 def has_content(content: Dict[str, Any]) -> bool:
     summary = summarize(content)
     return bool(summary["item_count"] or summary["notes"])
+
+
+def content_hash(content: Dict[str, Any]) -> str:
+    """Fingerprint of what the customer listed (rooms, items, other items, notes).
+
+    Stored m³ per item is left out, so the same list sent twice is the same version.
+    """
+    rooms = []
+    for room in content.get("rooms") or []:
+        items = {k: int(v) for k, v in (room.get("items") or {}).items() if int(v or 0) > 0}
+        rooms.append([str(room.get("id") or ""), str(room.get("label") or ""), sorted(items.items())])
+    custom = [
+        [_custom_key(item)] + list(_custom_sig(item))
+        for item in content.get("custom_items") or []
+    ]
+    payload = {
+        "rooms": sorted(rooms, key=lambda r: r[0]),
+        "custom": sorted(custom, key=lambda c: json.dumps(c, default=str)),
+        "notes": " ".join(str(content.get("notes") or "").split()),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _item_totals(content: Optional[Dict[str, Any]]) -> Dict[str, Tuple[str, int]]:
+    """Quantity per item across all rooms: key -> (label, qty). Other items are keyed by name."""
+    totals: Dict[str, Tuple[str, int]] = {}
+    for room in (content or {}).get("rooms") or []:
+        for key, qty in (room.get("items") or {}).items():
+            if key not in ITEMS:
+                continue
+            label, before = totals.get(key, (ITEMS[key][0], 0))
+            totals[key] = (label, before + int(qty or 0))
+    for item in (content or {}).get("custom_items") or []:
+        name = " ".join(str(item.get("name") or "").split()) or "Other item"
+        key = "custom:" + _custom_key(item)
+        label, before = totals.get(key, (name, 0))
+        totals[key] = (label, before + int(item.get("qty") or 1))
+    return totals
+
+
+def version_diff(before: Optional[Dict[str, Any]], after: Dict[str, Any]) -> Dict[str, Any]:
+    """Item-by-item change between two versions, e.g. Sofa 1 → 2 (+1), Dining table 1 → 0 (removed).
+
+    Quantities are totals across rooms (moving an item to another room is not a change).
+    """
+    if before is None:
+        return {"lines": [], "notes_changed": False, "count": 0, "m3_before": None, "m3_after": None}
+    old, new = _item_totals(before), _item_totals(after)
+    lines = []
+    for key in set(old) | set(new):
+        label = (new.get(key) or old.get(key))[0]
+        was, now = old.get(key, (label, 0))[1], new.get(key, (label, 0))[1]
+        if was == now:
+            continue
+        kind = "added" if was == 0 else "removed" if now == 0 else "more" if now > was else "fewer"
+        lines.append({"label": label, "before": was, "after": now, "delta": now - was, "kind": kind})
+    order = {"added": 0, "more": 1, "fewer": 2, "removed": 3}
+    lines.sort(key=lambda line: (order[line["kind"]], line["label"].lower()))
+    notes_changed = " ".join(str(before.get("notes") or "").split()) != " ".join(str(after.get("notes") or "").split())
+    return {
+        "lines": lines,
+        "notes_changed": notes_changed,
+        "count": len(lines) + (1 if notes_changed else 0),
+        "m3_before": summarize(before)["estimated_m3"],
+        "m3_after": summarize(after)["estimated_m3"],
+    }
+
+
+def diff_line_text(line: Dict[str, Any]) -> str:
+    """'Sofa: 1 → 2 (+1)' / 'Dining table: 1 → 0 (removed)' / 'Piano: 0 → 1 (new)'."""
+    if line["kind"] == "removed":
+        tail = "removed"
+    elif line["kind"] == "added":
+        tail = "new"
+    else:
+        tail = "{0:+d}".format(line["delta"])
+    return "{0}: {1} → {2} ({3})".format(line["label"], line["before"], line["after"], tail)

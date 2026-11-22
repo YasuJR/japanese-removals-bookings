@@ -2743,13 +2743,16 @@ def view_booking(booking_id):
     try:
         furniture_lists.auto_link_from_booking_text(row)
         furniture = furniture_lists.get_for_booking(booking_id)
+        furniture_history_lists = furniture_lists.history_lists_for_booking(booking_id)
     except Exception:
         app.logger.exception("Furniture list lookup failed for booking %s", booking_id)
         furniture = None
+        furniture_history_lists = []
     return render_template(
         "view_booking.html",
         booking=row,
         furniture=furniture,
+        furniture_history_lists=furniture_history_lists,
         wg_day=wg_orders.run_sheet(row) if wg_jobs.is_wg_day(dict(row)) else None,
         gmail_review=company_gmail.review_for_booking(dict(row)),
         **_view_booking_extras(row),
@@ -2970,7 +2973,10 @@ def furniture_enquiry_pdf(fl_id):
         app.logger.exception("Furniture list PDF failed for %s", public_id)
         furniture_enquiry.log_request(ip_address, public_id, 500, "pdf error")
         return app.make_response(("PDF error", 500))
-    furniture_enquiry.mark_received(row)
+    try:
+        furniture_enquiry.mark_received(row, furniture_enquiry.contact_from_headers(request.headers))
+    except Exception:  # the PDF still goes out; history / linking can be fixed in the office
+        app.logger.exception("Furniture list receive bookkeeping failed for %s", public_id)
     furniture_enquiry.log_request(ip_address, public_id, 200, outcome)
     response = app.make_response(pdf)
     response.headers["Content-Type"] = "application/pdf"
