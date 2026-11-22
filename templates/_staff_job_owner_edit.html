@@ -28,7 +28,7 @@
     <label>
       Call out time
       <select name="callout_minutes">
-        {% for m in [0, 30, 45, 60, 90] %}
+        {% for m in callout_minute_options(job.callout_minutes_input|int) %}
         <option value="{{ m }}"{% if job.callout_minutes_input|int == m %} selected{% endif %}>{{ m }} min</option>
         {% endfor %}
       </select>

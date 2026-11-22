@@ -188,7 +188,7 @@ Actual and Extra Pay come from the per-crew `effective_row`. Break and call-out 
 ⚠️ **Different formula elsewhere:** `daily_jobs_data._serialize_job` (Daily Jobs, office Weekly Schedule and its PDF) uses `paid = start→finish (default 08:00/18:00) + callout`. It has **no break deduction**, ignores status, and includes cancelled jobs. Don't assume the two match.
 
 ### Call out
-- Presets 0 / 30 / 45 / 60 / 90 min, default 30. Mover defaults: 2 movers = $180/hr, 3 movers = $235/hr (`mover_pricing.py`).
+- Presets 0 / 30 / 45 / 60 / 90 / 120 / 150 / 180 / 210 / 240 / 270 / 300 min (`callout_pricing.CALLOUT_MINUTE_PRESETS`, 120+ added 2026-11-22), default 30. Both selects (Booking New/Edit `_callout_pricing_fields.html`, Staff Portal owner edit) use `callout_minute_options(current)`, which keeps a booking's own value as a choice when it is not a preset, so opening/saving an older booking never changes its call-out. Mover defaults: 2 movers = $180/hr, 3 movers = $235/hr (`mover_pricing.py`).
 - Auto fee = `round(hourly_rate × callout_minutes / 60, 2)` (`callout_pricing.fee_amount`). `callout_fee_override` (≥ 0) wins (`resolve_callout_fee`).
 - Invoice line "Callout fee (30 min)" has qty = hours and unit = rate when the fee matches the auto fee; otherwise it is a flat line.
 - `callout_minutes` was added in 32b3313. A startup backfill infers it for legacy rows.

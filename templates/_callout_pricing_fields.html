@@ -4,7 +4,7 @@
   <label class="pricing-label" for="callout_minutes">
     {{ bl('Call out time', '出張時間') }}
     <select name="callout_minutes" id="callout_minutes" class="callout-minutes-select">
-      {% for m in [0, 30, 45, 60, 90] %}
+      {% for m in callout_minute_options(_callout_minutes) %}
       <option value="{{ m }}"{% if _callout_minutes == m %} selected{% endif %}>{{ m }} min</option>
       {% endfor %}
     </select>

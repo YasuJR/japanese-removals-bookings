@@ -4,8 +4,27 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-CALLOUT_MINUTE_PRESETS: Tuple[int, ...] = (0, 30, 45, 60, 90)
+CALLOUT_MINUTE_PRESETS: Tuple[int, ...] = (
+    0, 30, 45, 60, 90, 120, 150, 180, 210, 240, 270, 300,
+)
 DEFAULT_CALLOUT_MINUTES = 30
+
+
+def callout_minute_options(current: Any = None) -> List[int]:
+    """Choices for the call-out time select.
+
+    A booking saved with a value outside the presets keeps it as an option, so
+    opening and saving that booking never changes its call-out time or fee.
+    """
+    options = list(CALLOUT_MINUTE_PRESETS)
+    try:
+        value = int(current) if current is not None and str(current).strip() != "" else None
+    except (TypeError, ValueError):
+        value = None
+    if value is not None and 0 <= value <= 24 * 60 and value not in options:
+        options.append(value)
+        options.sort()
+    return options
 
 
 def fee_amount(hourly_rate: Any, callout_minutes: Any) -> float:
@@ -119,7 +138,7 @@ def parse_callout_minutes_form(form: Any) -> Tuple[Optional[int], List[str]]:
     try:
         minutes = int(raw)
     except (TypeError, ValueError):
-        return None, ["Call out time must be whole minutes (e.g. 30, 45, 60)."]
+        return None, ["Call out time must be whole minutes (e.g. 30, 60, 120)."]
     if minutes < 0:
         return None, ["Call out time cannot be negative."]
     if minutes > 24 * 60:

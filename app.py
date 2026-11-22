@@ -223,6 +223,7 @@ def inject_template_globals():
         "invoice_filters": INVOICE_FILTERS,
         "company_settings": company_config.get_settings(),
         "is_admin": auth.is_admin_user(user),
+        "callout_minute_options": callout_pricing.callout_minute_options,
         "asset_version": (os.environ.get("RENDER_GIT_COMMIT") or "").strip()[:12]
         or "dev",
     }
