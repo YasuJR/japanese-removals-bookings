@@ -249,7 +249,8 @@ Actual and Extra Pay come from the per-crew `effective_row`. Break and call-out 
   1. **REGULAR UNPAID**: not Paid, past date, not WG.
   2. **WG OUTDOOR LIFE**: not Paid, past date, WG contract job. WG pays in batches weeks or months later, so these are never hidden by age.
   3. **PAID**: Payment status Paid, any date.
-- Unpaid groups 1 and 2 sort **oldest date first**, then true start time. Upcoming and Paid keep status priority, then date.
+- Unpaid groups 1 and 2 sort **oldest date first**, then true start time. Upcoming keeps status priority, then date.
+- **PAID (group 3) sorts newest first** (2026-11-30, `database._dashboard_sort_key`): move date descending, then start time descending (no start time last within its day), then id descending; job status does not affect it. A job marked Paid with the inline toggle moves into place on the next Dashboard load. Test: `test_dashboard_paid_newest_first_e2e.py`.
 - The dividers show "N jobs · Total: $X" (`dashboard_unpaid_summaries`, invoice totals over the whole filtered list, not just the visible page). The WG block has navy 6px bars above and below it and a tinted row background.
 - **WG detection** (`wg_jobs.is_wg_outdoor_life`): bookings from the WG Orders page (`source = wg_outdoor_life`, §7c) always count. Otherwise (`is_wg_outdoor_life_name`): there is no company / client field, so it uses `customer_name`. It matches when the first word is "WG" or the name contains the words "WG Outdoor Life" (case-, space- and punctuation-insensitive). Production spellings on 2026-10-25 were "WG", "WG Outdoor Life" and "WG Outdoor life". It never uses a raw substring, so "Wgrace" and "WGM Logistics" don't match.
 - The top "Unpaid Amount" stat card (`sales_dashboard.outstanding_invoices`) still includes WG.

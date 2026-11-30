@@ -2260,6 +2260,18 @@ def _dashboard_sort_key(row: sqlite3.Row, today_iso: str) -> tuple:
             booking_times.job_start_minutes(dict(row)),
             int(row["id"]),
         )
+    if group == 3:
+        # PAID: newest job first — move date descending, then start time descending (no start
+        # time last within its day), then newest booking id. Only this section is reversed.
+        move_date = _dashboard_move_date_iso(row)
+        try:
+            day = -date.fromisoformat(move_date).toordinal()
+            no_date = 0
+        except ValueError:
+            day, no_date = 0, 1  # no / bad date: after every dated paid job
+        minutes = booking_times.job_start_minutes(dict(row))
+        no_start = 1 if minutes >= 24 * 60 else 0
+        return (group, no_date, day, no_start, -minutes, -int(row["id"]))
     return (
         group,
         job_status.sort_priority(row["status"]),
