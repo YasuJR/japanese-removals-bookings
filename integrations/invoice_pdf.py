@@ -158,6 +158,16 @@ def _line_items(booking: Dict[str, Any], totals: Dict[str, Any]) -> List[Dict[st
                 "amount": invoice.format_aud(callout_line["amount"]),
             }
         )
+    additional_callout = invoice.additional_callout_line_parts(booking, totals)
+    if additional_callout:
+        items.append(
+            {
+                "description_html": additional_callout["description"],
+                "quantity": "{0:.2f}".format(float(additional_callout["quantity"])),
+                "unit_price": invoice.format_aud(additional_callout["unit_amount"]),
+                "amount": invoice.format_aud(additional_callout["amount"]),
+            }
+        )
     for charge in totals.get("extra_charges") or []:
         qty = float(charge.get("quantity") or 1)
         unit = float(charge.get("unit_price") or 0)

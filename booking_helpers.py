@@ -341,6 +341,10 @@ def build_calendar_description(
         "Hourly rate: {0}/hr".format(hourly_rate),
         "Callout fee: {0}".format(callout_fee),
     ]
+    if totals.get("additional_callout_fee"):
+        detail_lines.append(
+            "Additional call out fee: {0}".format(invoice_module.format_aud(totals["additional_callout_fee"]))
+        )
     extra_lines = _calendar_extra_charges_lines(booking)
     if extra_lines:
         detail_lines.append("Extra charges:")

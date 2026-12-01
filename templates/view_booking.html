@@ -100,6 +100,9 @@
       {% set callout_m = booking.callout_minutes if booking.callout_minutes is not none else '' %}
       <div><dt>Call out time</dt><dd>{% if callout_m != '' %}{{ callout_m }} min{% else %}—{% endif %}</dd></div>
       <div><dt>Call out fee</dt><dd>{{ invoice_summary.callout_fee|format_aud }}</dd></div>
+      {% if invoice_summary.additional_callout_fee %}
+      <div><dt>Additional Call out fee</dt><dd>{{ invoice_summary.additional_callout_fee|format_aud }}{% if booking.work_period_2_callout_minutes %} <span class="muted">({{ booking.work_period_2_callout_minutes }} min)</span>{% endif %}</dd></div>
+      {% endif %}
       {% if invoice_summary.extra_charges %}
       <div class="booking-details-extras">
         <dt>Extra charges</dt>

@@ -194,6 +194,13 @@ def save_staff_crew_job_edit(
     if errors or data is None:
         return False, errors
 
+    # With Additional Crew, "the job's time" for this person is the period(s) they worked.
+    import work_periods
+
+    member = db.get_crew_member(int(crew_id))
+    if member is not None and booking_row is not None:
+        booking_row = work_periods.booking_for_staff(dict(booking_row), str(dict(member).get("name") or ""))
+
     booking_start = normalize_time_input(_row_value(booking_row, "start_time"))
     booking_finish = normalize_time_input(_row_value(booking_row, "finish_time"))
     booking_actual_start = staff_job_times.parse_actual_clock(

@@ -88,7 +88,7 @@
     </button>
     <fieldset class="work-period-2" id="work-period-2" {% if not wp2_on %}hidden{% endif %}>
       <legend>{{ bl('Additional Work Period', '追加作業時間') }}</legend>
-      <p class="field-hint">Use only when the number of movers changed during the job. It is a separate line on the invoice, charged at the rate for that number of movers. The call out fee is charged once.</p>
+      <p class="field-hint">Use only when the number of movers changed during the job. It is a separate line on the invoice, charged at the rate for that number of movers. The main call out fee is charged once; add an Additional Call out below only when needed.</p>
       <div class="work-period-2-grid">
         <label>
           {{ bl('Start time', '開始時間') }}
@@ -112,6 +112,54 @@
           <span class="field-hint">Filled in from the movers' standard rate.</span>
         </label>
       </div>
+      {% set _wp2_callout = form.get('work_period_2_callout_minutes', 0)|int %}
+      <div class="work-period-2-grid work-period-2-callout" id="work-period-2-callout">
+        <label>
+          {{ bl('Call out duration', '追加出張時間') }}
+          <select name="work_period_2_callout_minutes" id="work_period_2_callout_minutes">
+            {% for m in work_period_callout_minute_options(_wp2_callout) %}
+            <option value="{{ m }}"{% if _wp2_callout == m %} selected{% endif %}>{{ m }} min</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          {{ bl('Call out fee ($)', '追加出張料金') }}
+          <input type="number" id="work_period_2_callout_fee" class="callout-fee-auto-wp2"
+                 min="0" step="0.01" inputmode="decimal" readonly tabindex="-1"
+                 value="{{ form.get('work_period_2_callout_fee', '0.00') or '0.00' }}">
+          <span class="field-hint">This period's hourly rate × duration.</span>
+        </label>
+        {% if is_admin %}
+        <label>
+          {{ bl('Override call out fee ($)', '追加出張料金の上書き') }}
+          <input type="number" name="work_period_2_callout_override" id="work_period_2_callout_override"
+                 min="0" step="0.01" inputmode="decimal" placeholder="Calculated if empty"
+                 value="{{ form.get('work_period_2_callout_override', '') or '' }}">
+        </label>
+        {% else %}
+        <input type="hidden" name="work_period_2_callout_override" id="work_period_2_callout_override"
+               value="{{ form.get('work_period_2_callout_override', '') or '' }}">
+        {% endif %}
+      </div>
+      {% set _wp2_crew = form.get('work_period_2_crew_list', []) or [] %}
+      <fieldset class="crew-fieldset work-period-2-crew" id="work-period-2-crew">
+        <legend>{{ bl('Additional Crew', '追加スタッフ') }}</legend>
+        <p class="field-hint">Staff who worked this period. Their hours are this period's start → finish (someone also on the main crew gets both, overlap counted once). Main-crew-only staff keep the main time. Call out duration is not added to staff hours.</p>
+        <div class="crew-checkboxes">
+          {% for name in crew_options %}
+          <label class="crew-option">
+            <input type="checkbox" name="work_period_2_crew" value="{{ name }}"
+                   {% if name in _wp2_crew %}checked{% endif %}>
+            {{ name }}
+          </label>
+          {% endfor %}
+          {% for name in _wp2_crew if name not in crew_options %}
+          <label class="crew-option crew-option-legacy">
+            <input type="checkbox" checked disabled> {{ name }}
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
       <button type="button" class="btn-secondary btn-sm" id="work-period-2-remove">Remove this work period · <span lang="ja">削除</span></button>
     </fieldset>
   </div>

@@ -80,7 +80,12 @@ def crew_from_storage(value: Any) -> List[str]:
 
 
 def display_crew(booking: Dict[str, Any]) -> str:
+    import work_periods
+
     names = crew_from_storage(booking.get("crew"))
+    suffix = work_periods.additional_crew_suffix(booking, ", ")
+    if suffix:
+        return (", ".join(names) if names else "—") + suffix
     return ", ".join(names) if names else "—"
 
 

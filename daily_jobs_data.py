@@ -63,7 +63,12 @@ def _time_to_minutes(hm: str) -> int:
 
 
 def _crew_slash_display(booking: Dict[str, Any]) -> str:
+    import work_periods
+
     names = crew_from_storage(booking.get("crew"))
+    suffix = work_periods.additional_crew_suffix(booking, " / ")
+    if suffix:
+        return (" / ".join(names) if names else "—") + suffix
     return " / ".join(names) if names else "—"
 
 

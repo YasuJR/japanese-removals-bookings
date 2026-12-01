@@ -79,7 +79,9 @@
     function defaultStaffForDuration() {
       var hours = durationHours();
       if (hours == null) return null;
-      return Math.round(staffRate() * hours * 100) / 100;
+      // Additional Crew person-hours (work_periods.js), at one person's share of the 2-mover rate.
+      var extra = window.additionalCrewPersonHours ? window.additionalCrewPersonHours() : 0;
+      return Math.round((staffRate() * hours + (staffRateTwo / 2) * extra) * 100) / 100;
     }
 
     function setManual(flag) {
@@ -147,8 +149,17 @@
       }
     );
 
+    window.jobCostsRecalcStaff = onDurationRelatedChange;
     updateTotal();
   }
 
-  document.querySelectorAll("#job-costs-panel").forEach(bindPanel);
+  function start() {
+    document.querySelectorAll("#job-costs-panel").forEach(bindPanel);
+  }
+  // Wait for the whole page so work_periods.js (Additional Crew hours) is loaded first.
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
 })();

@@ -427,6 +427,18 @@ def _build_line_items(booking: Dict[str, Any], totals: Dict[str, Any]) -> List[D
             }
         )
 
+    additional_callout = invoice.additional_callout_line_parts(booking, totals)
+    if additional_callout:
+        items.append(
+            {
+                "Description": additional_callout["description"],
+                "Quantity": additional_callout["quantity"],
+                "UnitAmount": additional_callout["unit_amount"],
+                "AccountCode": INVOICE_ACCOUNT_CODE,
+                "TaxType": tax_type,
+            }
+        )
+
     for charge in totals.get("extra_charges") or []:
         description = (charge.get("description") or "").strip()
         if not description:

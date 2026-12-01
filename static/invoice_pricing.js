@@ -170,6 +170,11 @@
       .then(function (data) {
         setText("live-labour-total", formatAud(data.labour_total));
         renderLabourLines(data.labour_lines || []);
+        var addRow = document.getElementById("live-additional-callout-row");
+        if (addRow) {
+          addRow.hidden = !(Number(data.additional_callout_fee) > 0);
+          setText("live-additional-callout", data.additional_callout_display || formatAud(0));
+        }
         setText("live-extras-total", formatAud(data.extras_total));
         setText("live-net-sales", formatAud(data.net_sales));
         setText("live-gst-amount", formatAud(data.gst_amount));

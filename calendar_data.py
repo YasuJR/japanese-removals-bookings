@@ -75,7 +75,9 @@ def calendar_event(
     )
     start_hm = effective_start_hm(b)
     finish_hm = display_finish_time(b)
-    crew_list = crew_from_storage(b.get("crew"))
+    import work_periods
+
+    crew_list = work_periods.all_crew(b)
     return {
         "id": bid,
         "customer_name": b.get("customer_name") or "—",

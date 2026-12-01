@@ -97,6 +97,11 @@ BOOKING_EXTRA_COLUMNS = [
     ("work_period_2_finish", "TEXT"),
     ("work_period_2_movers", "INTEGER"),
     ("work_period_2_rate", "REAL"),
+    # Optional call-out for Period 2 (NULL / 0 = none, so older bookings are unchanged).
+    ("work_period_2_callout_minutes", "INTEGER"),
+    ("work_period_2_callout_override", "REAL"),
+    # Additional Crew for Period 2 (CSV like bookings.crew; staff hours only).
+    ("work_period_2_crew", "TEXT"),
     # Payment receipt (receipts.py). amount_paid = invoice total at issue (full payment).
     ("payment_method", "TEXT"),
     ("receipt_number", "TEXT"),
@@ -1726,12 +1731,16 @@ def save_booking_work_period_2(booking_id: int, fields: Dict[str, Any]) -> None:
     """Save (or clear, with empty values) the optional second billing work period."""
     movers = fields.get("work_period_2_movers")
     rate = fields.get("work_period_2_rate")
+    callout_minutes = fields.get("work_period_2_callout_minutes")
+    callout_override = fields.get("work_period_2_callout_override")
     with get_connection() as conn:
         conn.execute(
             """
             UPDATE bookings
             SET work_period_2_start = ?, work_period_2_finish = ?,
-                work_period_2_movers = ?, work_period_2_rate = ?
+                work_period_2_movers = ?, work_period_2_rate = ?,
+                work_period_2_callout_minutes = ?, work_period_2_callout_override = ?,
+                work_period_2_crew = ?
             WHERE id = ?
             """,
             (
@@ -1739,6 +1748,9 @@ def save_booking_work_period_2(booking_id: int, fields: Dict[str, Any]) -> None:
                 str(fields.get("work_period_2_finish") or ""),
                 int(movers) if movers else None,
                 float(rate) if rate is not None else None,
+                int(callout_minutes) if callout_minutes else 0,
+                float(callout_override) if callout_override is not None else None,
+                str(fields.get("work_period_2_crew") or ""),
                 booking_id,
             ),
         )

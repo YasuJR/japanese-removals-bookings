@@ -86,7 +86,13 @@ def calculate_invoice_totals(booking: Dict[str, Any]) -> Dict[str, Any]:
         labour_amount = hourly_rate * hours
     else:
         labour_amount = sum(line["amount"] for line in labour_lines)
-    labour_gross = _money(labour_amount + callout_fee)
+    # Optional Additional Work Period call-out: its own line, on top of the main
+    # call-out (0 for every booking without one, so their totals don't change).
+    additional_callout_fee = work_periods.additional_callout_fee(booking) if len(labour_lines) > 1 else 0.0
+    if additional_callout_fee:
+        labour_gross = _money(labour_amount + callout_fee + additional_callout_fee)
+    else:
+        labour_gross = _money(labour_amount + callout_fee)
     gross = _money(labour_gross + extras_gross)
 
     if gst_enabled and company_config.gst_pricing_inclusive():
@@ -105,6 +111,7 @@ def calculate_invoice_totals(booking: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "hourly_rate": hourly_rate,
         "callout_fee": callout_fee,
+        "additional_callout_fee": _money(additional_callout_fee),
         "hours": hours,
         "gst_enabled": gst_enabled,
         "extra_charges": extra_items,
@@ -203,6 +210,36 @@ def callout_line_parts(
         "unit_amount": fee,
         "amount": fee,
     }
+
+
+def additional_callout_line_parts(booking: Dict[str, Any], totals: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The Additional Work Period call-out line, or None. Minutes × Period 2's rate when the
+    fee is automatic; a flat line when it was overridden."""
+    import callout_pricing
+
+    fee = float(totals.get("additional_callout_fee") or 0)
+    if fee <= 0:
+        return None
+    second = work_periods.period_two(booking) or {}
+    minutes = int(second.get("callout_minutes") or 0)
+    rate = float(second.get("rate") or 0)
+    label = callout_pricing.format_minutes_label(minutes)
+    description = "Additional Call out fee ({0})".format(label) if label else "Additional Call out fee"
+    if (
+        minutes > 0
+        and rate > 0
+        and second.get("callout_override") is None
+        and abs(callout_pricing.fee_amount(rate, minutes) - round(fee, 2)) <= 0.02
+        # quantity × unit must give the fee exactly (Xero multiplies them itself).
+        and abs(round(round(minutes / 60.0, 4) * rate, 2) - round(fee, 2)) < 0.005
+    ):
+        return {
+            "description": description,
+            "quantity": round(minutes / 60.0, 4),
+            "unit_amount": rate,
+            "amount": fee,
+        }
+    return {"description": description, "quantity": 1.0, "unit_amount": fee, "amount": fee}
 
 
 def calculate_from_form_data(data: Dict[str, Any]) -> Dict[str, Any]:

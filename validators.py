@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Tuple
 import job_status
 import pickups
 import work_periods
+from crew import crew_from_storage
 from booking_times import normalize_time_input, validate_times
 from callout_pricing import parse_callout_minutes_form, resolve_callout_fee
 from crew import crew_storage_value, merge_crew_for_edit, parse_crew_from_form
@@ -12,7 +13,7 @@ from extra_charges import parse_extra_charges_from_form
 
 
 def parse_booking_form(
-    form: Any, existing_crew_csv: str = ""
+    form: Any, existing_crew_csv: str = "", existing_work_period_2_crew: str = ""
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Read and validate booking fields from a Flask form."""
     customer_name = form.get("customer_name", "")
@@ -135,7 +136,8 @@ def parse_booking_form(
     # Optional second billing period (Booking Edit only). None = the form had no
     # work-period section, so the saved Period 2 is left as it is.
     work_period_2, period_errors = work_periods.parse_form(
-        form, start_time=start_norm, finish_time=finish_norm
+        form, start_time=start_norm, finish_time=finish_norm,
+        existing_crew_value=existing_work_period_2_crew,
     )
     errors.extend(period_errors)
     # Optional second pickup. None = form without the Pickup 2 section (keep saved value).
@@ -146,6 +148,7 @@ def parse_booking_form(
     data["work_period_2_present"] = work_period_2 is not None
     data[work_periods.FORM_FLAG] = "1" if str(form.get(work_periods.FORM_FLAG) or "") == "1" else "0"
     data.update(work_period_2 or work_periods.empty_fields())
+    data["work_period_2_crew_list"] = crew_from_storage(data.get("work_period_2_crew"))
     if hourly_rate is not None and callout_fee is not None:
         import invoice as invoice_mod
 

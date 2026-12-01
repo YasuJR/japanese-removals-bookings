@@ -224,6 +224,7 @@ def inject_template_globals():
         "company_settings": company_config.get_settings(),
         "is_admin": auth.is_admin_user(user),
         "callout_minute_options": callout_pricing.callout_minute_options,
+        "work_period_callout_minute_options": work_periods.callout_minute_options,
         "asset_version": (os.environ.get("RENDER_GIT_COMMIT") or "").strip()[:12]
         or "dev",
     }
@@ -515,6 +516,14 @@ def _work_period_2_form_values(booking):
         "work_period_2_finish": second["finish"],
         "work_period_2_movers": second["movers"],
         "work_period_2_rate": "{0:.2f}".format(second["rate"]),
+        "work_period_2_crew_list": crew_from_storage(booking.get("work_period_2_crew")),
+        "work_period_2_callout_minutes": second["callout_minutes"],
+        "work_period_2_callout_fee": "{0:.2f}".format(
+            callout_pricing.fee_amount(second["rate"], second["callout_minutes"])
+        ),
+        "work_period_2_callout_override": (
+            "{0:.2f}".format(second["callout_override"]) if second["callout_override"] is not None else ""
+        ),
     }
 
 
@@ -523,7 +532,12 @@ def _update_booking_from_form(booking_id, form):
     existing_crew = ""
     if existing_row:
         existing_crew = existing_row["crew"] or ""
-    data, errors = parse_booking_form(form, existing_crew_csv=existing_crew)
+    existing_wp2_crew = ""
+    if existing_row:
+        existing_wp2_crew = _row_to_dict(existing_row).get("work_period_2_crew") or ""
+    data, errors = parse_booking_form(
+        form, existing_crew_csv=existing_crew, existing_work_period_2_crew=existing_wp2_crew
+    )
     # Actual start/finish are no longer edited here (Booking Edit uses work periods).
     # Saved booking-level actual times are left untouched for Staff Paid Hours;
     # the owner changes them in the Staff Portal.
@@ -553,9 +567,10 @@ def _update_booking_from_form(booking_id, form):
     )
     if ok:
         services._persist_booking_extras(booking_id, data)
-        _save_job_costs_from_form(booking_id, form, previous=existing_row)
+        # Period 2 first, so Staff Cost sees the saved Additional Crew.
         if data.get("work_period_2_present"):
             db.save_booking_work_period_2(booking_id, data)
+        _save_job_costs_from_form(booking_id, form, previous=existing_row)
     return ok, errors, data
 
 
@@ -3757,6 +3772,8 @@ def invoice_preview_calculate():
             "callout_fee": totals["callout_fee"],
             "labour_gross": totals["labour_gross"],
             "labour_total": totals["labour_amount"],
+            "additional_callout_fee": totals["additional_callout_fee"],
+            "additional_callout_display": invoice.format_aud(totals["additional_callout_fee"]),
             "labour_lines": _labour_lines_json(data, totals),
             "extras_total": totals["extras_total"],
             "net_sales": totals["net_sales"],
@@ -3788,6 +3805,8 @@ def invoice_calculate(booking_id):
             "labour_total": totals["labour_amount"],
             "labour_lines": _labour_lines_json(data, totals),
             "labour_gross": totals["labour_gross"],
+            "additional_callout_fee": totals["additional_callout_fee"],
+            "additional_callout_display": invoice.format_aud(totals["additional_callout_fee"]),
             "extras_total": totals["extras_total"],
             "net_sales": totals["net_sales"],
             "gst_amount": totals["gst_amount"],

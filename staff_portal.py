@@ -38,6 +38,7 @@ from display_dates import (
 import staff_job_times
 import star_points
 import wg_orders
+import work_periods
 from weekly_schedule_data import _day_heading, _week_range_heading
 
 logger = logging.getLogger(__name__)
@@ -686,8 +687,8 @@ def _job_hours_payload(
     source = hours_row if hours_row is not None else row
     scheduled = staff_job_times.scheduled_hours(source)
     actual = staff_job_times.actual_hours(source, today)
-    callout = staff_job_times.callout_hours(row)
-    break_h = staff_job_times.break_hours(row)
+    callout = staff_job_times.staff_callout_hours(row, source)
+    break_h = staff_job_times.staff_break_hours(row, source)
     extra_h = staff_job_times.extra_paid_hours(source)
     paid = staff_job_times.paid_hours(
         source, today, pricing_booking=row
@@ -704,8 +705,12 @@ def _job_hours_payload(
         has_actual_hours = True
     import callout_pricing
 
-    callout_label = callout_pricing.staff_callout_hours_label(
-        row, format_hours_short=staff_job_times.format_hours_short
+    callout_label = (
+        callout_pricing.staff_callout_hours_label(
+            row, format_hours_short=staff_job_times.format_hours_short
+        )
+        if callout
+        else ""
     )
     break_label = ""
     if break_h:
@@ -740,6 +745,7 @@ def _serialize_job(
     today: date,
     view_crew_id: Optional[int] = None,
     crew_hours: Optional[Dict[str, Any]] = None,
+    view_crew_name: str = "",
 ) -> Dict[str, Any]:
     """Operational fields only — no rates, invoices, costs, or profit."""
     row = dict(booking)
@@ -747,6 +753,7 @@ def _serialize_job(
         row,
         crew_id=view_crew_id,
         crew_hours=crew_hours if view_crew_id else None,
+        crew_name=view_crew_name if view_crew_id else "",
     )
     hours_row = staff_times["effective_row"]
     move_date = normalize_move_date(row.get("move_date")) or str(
@@ -813,7 +820,8 @@ def _serialize_job(
         "dropoff_label": dropoff_label or dropoff,
         "crew": crew_display,
         "crew_display": crew_display,
-        "crew_names": crew_from_storage(row.get("crew")),
+        "crew_names": work_periods.all_crew(row),
+        "work_period_role": staff_times["effective_row"].get(work_periods.STAFF_PERIOD_KEY) or "",
         "estimated_duration": estimated_duration,
         "estimated_minutes": estimated_minutes,
         "actual_worked_display": hours["actual_hours_display"],
@@ -1119,7 +1127,7 @@ def _booking_date_iso(booking: Dict[str, Any]) -> str:
 def _staff_assigned(booking: Dict[str, Any], staff: str) -> bool:
     if not staff:
         return False
-    return staff in crew_from_storage(booking.get("crew"))
+    return staff in work_periods.all_crew(booking)
 
 
 def _load_all_rows(
@@ -1181,6 +1189,7 @@ def _build_today_by_staff(
                 booking,
                 crew_id=crew_id or None,
                 crew_hours=crew_hours_map.get(int(booking["id"])),
+                crew_name=member["name"],
             )
             paid = staff_job_times.paid_hours(staff_times["effective_row"], today)
             if paid is not None:
@@ -1397,6 +1406,7 @@ def build_staff_portal(
                 today,
                 view_crew_id=view_crew_id,
                 crew_hours=crew_hours_map.get(bid),
+                view_crew_name=staff if view_crew_id else "",
             )
         )
 

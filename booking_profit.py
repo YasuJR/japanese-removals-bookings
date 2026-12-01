@@ -28,6 +28,8 @@ JOB_COST_FIELD_LABELS = {
 STAFF_COST_RATE_PER_HOUR = 72.0
 STAFF_COST_THIRD_MOVER_EXTRA = 36.0
 STAFF_COST_RATE_THREE_MOVERS = STAFF_COST_RATE_PER_HOUR + STAFF_COST_THIRD_MOVER_EXTRA
+# One person-hour ($72/hr for 2 movers). Used for Additional Crew hours (work_periods).
+STAFF_COST_PER_PERSON_HOUR = STAFF_COST_RATE_PER_HOUR / 2
 DEFAULT_FUEL_COST = 30.0
 
 PROFIT_STATUS_FILTERS = [
@@ -190,6 +192,17 @@ def default_staff_cost(hours: Optional[float], num_movers: Any = 2) -> float:
     return _money(staff_cost_rate_per_hour(num_movers) * float(hours))
 
 
+def additional_crew_staff_cost(booking: Any) -> float:
+    """Staff cost of the Additional Crew's extra person-hours; 0 without Additional Crew."""
+    if booking is None:
+        return 0.0
+    import work_periods
+
+    row = dict(booking) if not isinstance(booking, dict) else booking
+    hours = work_periods.additional_person_hours(row)
+    return _money(hours * STAFF_COST_PER_PERSON_HOUR) if hours > 0 else 0.0
+
+
 def job_num_movers(booking_or_form: Optional[Any], default: int = 2) -> int:
     raw = _row_get(booking_or_form, "num_movers")
     try:
@@ -349,6 +362,12 @@ def resolve_job_cost_fields_for_save(
     previous_movers = job_num_movers(previous) if previous is not None else current_movers
     new_default_staff = default_staff_cost(current_hours, current_movers)
     old_default_staff = default_staff_cost(previous_hours, previous_movers)
+    # Additional Crew person-hours are added on top (0 for bookings without them).
+    new_extra_staff = additional_crew_staff_cost(current)
+    old_extra_staff = additional_crew_staff_cost(previous) if previous is not None else new_extra_staff
+    if new_extra_staff or old_extra_staff:
+        new_default_staff = _money(new_default_staff + new_extra_staff)
+        old_default_staff = _money(old_default_staff + old_extra_staff)
     duration_changed = (
         not is_new
         and previous_hours is not None
@@ -356,7 +375,8 @@ def resolve_job_cost_fields_for_save(
         and round(float(previous_hours), 2) != round(float(current_hours), 2)
     )
     movers_changed = not is_new and previous_movers != current_movers
-    auto_inputs_changed = duration_changed or movers_changed
+    extra_crew_changed = not is_new and new_extra_staff != old_extra_staff
+    auto_inputs_changed = duration_changed or movers_changed or extra_crew_changed
     staff_state, posted_staff = _form_cost_state(form, "staff_cost")
     stored_staff = _stored_cost(previous if previous is not None else current, "staff_cost")
     manual = _staff_cost_is_manual(form)

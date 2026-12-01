@@ -189,6 +189,7 @@ def get_staff_job_times(
     *,
     crew_id: Optional[int] = None,
     crew_hours: Optional[Dict[str, Any]] = None,
+    crew_name: str = "",
 ) -> Dict[str, Any]:
     """Effective times for one staff member or booking-level (All Staff).
 
@@ -196,8 +197,15 @@ def get_staff_job_times(
       1. booking_crew_hours row for that crew_id only
       2. booking row for any field not overridden
     Never reads another crew member's override.
+
+    With crew_name and a booking that has Additional Crew, the job times are first set to
+    the Work Period(s) that person worked (work_periods.booking_for_staff).
     """
     base = dict(booking)
+    if crew_id is not None and crew_name:
+        import work_periods
+
+        base = work_periods.booking_for_staff(base, crew_name)
     booking_start = normalize_time_input(base.get("start_time"))
     booking_finish = normalize_time_input(base.get("finish_time"))
     booking_actual_start = parse_actual_clock(base.get("actual_start_time"))
@@ -290,6 +298,11 @@ def recorded_actual_minutes(booking: Dict[str, Any]) -> Optional[int]:
     finish = parse_actual_clock(booking.get("actual_finish_time"))
     if not start or not finish:
         return None
+    import work_periods
+
+    merged = work_periods.union_minutes_for_span(booking, start, finish)
+    if merged is not None:
+        return merged
     return duration_minutes_between(start, finish)
 
 
@@ -413,6 +426,11 @@ def _hours_from_booking_start_finish(booking: Dict[str, Any]) -> Optional[float]
     hours = duration_hours_from_times(start, finish)
     if hours is None:
         return None
+    import work_periods
+
+    merged = work_periods.union_minutes_for_span(booking, start, finish)
+    if merged is not None:
+        return round(merged / 60.0, 2)
     return round(float(hours), 2)
 
 
@@ -505,11 +523,43 @@ def callout_hours(booking: Dict[str, Any]) -> Optional[float]:
     return callout_pricing.callout_hours(booking)
 
 
+def staff_callout_hours(pricing: Dict[str, Any], staff_row: Optional[Dict[str, Any]] = None) -> Optional[float]:
+    """Main call-out hours for one person: none for Additional-only staff. The Additional
+    Work Period's call-out is billing only and never staff time."""
+    import work_periods
+
+    if staff_row is not None and not work_periods.staff_gets_main_callout(staff_row):
+        return None
+    return callout_hours(pricing)
+
+
 def break_hours(booking: Dict[str, Any]) -> float:
     """Unpaid break hours from booking_extra_charges (same rows Invoice uses)."""
     from extra_charges import break_hours_from_booking
 
     return break_hours_from_booking(booking)
+
+
+def staff_break_hours(pricing: Dict[str, Any], staff_row: Optional[Dict[str, Any]] = None) -> float:
+    """Break hours for one person. With Additional Crew, Period 2 breaks ("… (Period 2)")
+    count for Period 2 staff and the other breaks for main staff; otherwise all of them."""
+    import work_periods
+
+    role = (staff_row or {}).get(work_periods.STAFF_PERIOD_KEY)
+    if not role or role == "both":
+        return break_hours(pricing)
+    from extra_charges import break_minutes_from_charge
+
+    charges = pricing.get("extra_charges")
+    if charges is None and pricing.get("id"):
+        import database as db
+
+        charges = db.list_extra_charges(int(pricing["id"]))
+    total = 0.0
+    for item in charges or []:
+        if work_periods.staff_breaks_apply(staff_row, item.get("description")):
+            total += break_minutes_from_charge(item, pricing.get("hourly_rate"))
+    return round(total / 60.0, 2) if total > 0 else 0.0
 
 
 def paid_hours(
@@ -527,8 +577,8 @@ def paid_hours(
     if actual is None:
         return None
     pricing = pricing_booking if pricing_booking is not None else booking
-    callout = callout_hours(pricing) or 0.0
-    break_deduction = break_hours(pricing)
+    callout = staff_callout_hours(pricing, booking) or 0.0
+    break_deduction = staff_break_hours(pricing, booking)
     extra = extra_paid_hours(booking) or 0.0
     return round(actual - break_deduction + callout + extra, 2)
 

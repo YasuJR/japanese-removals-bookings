@@ -50,6 +50,11 @@
       {% endfor %}
     </ul>
 
+    <div class="pricing-row pricing-row-readonly" id="live-additional-callout-row" {% if not invoice_summary.additional_callout_fee %}hidden{% endif %}>
+      <span class="pricing-label">Additional Call out fee</span>
+      <span class="pricing-value" id="live-additional-callout">{{ invoice_summary.additional_callout_fee|format_aud }}</span>
+    </div>
+
     <div class="pricing-row pricing-row-full">
       {% set pricing_callout_fee_id = 'pricing_callout_fee' %}
       {% include '_callout_pricing_fields.html' %}
