@@ -4340,6 +4340,22 @@ button:disabled {
   cursor: pointer;
 }
 
+.wg-stop-move {
+  background: none;
+  border: 1px solid #c9d3df;
+  border-radius: 4px;
+  padding: 0.2rem 0.55rem;
+  margin-right: 0.35rem;
+  font-size: 0.82rem;
+  color: #1f3a5f;
+  cursor: pointer;
+}
+
+.wg-stop-move:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .wg-day-summary-line {
   margin: 0 0 0.4rem;
 }

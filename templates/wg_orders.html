@@ -66,7 +66,7 @@
       {{ warn_msgs(o, 'notes') }}
     </label>
   </div>
-  <p class="wg-stop-tools"><button type="button" class="wg-stop-delete" data-wg-delete-stop>Delete stop</button></p>
+  <p class="wg-stop-tools"><button type="button" class="wg-stop-move" data-wg-move-stop="up" aria-label="Move stop up">↑ Up</button> <button type="button" class="wg-stop-move" data-wg-move-stop="down" aria-label="Move stop down">↓ Down</button> <button type="button" class="wg-stop-delete" data-wg-delete-stop>Delete stop</button></p>
 </fieldset>
 {% endmacro %}
 
@@ -223,7 +223,7 @@
       <button type="button" class="btn-secondary" id="wg-stop-add">+ Add Stop</button>
       <button type="submit" class="btn-primary" id="wg-save-day">Save WG Day</button>
     </div>
-    <p class="hint">Stops are saved in start-time order; a stop whose time is not known yet can be left blank (shown as “Time TBC”, after the timed stops, in the order typed). Blank stops are skipped. If anything needs fixing, nothing is saved and the page stays as typed.</p>
+    <p class="hint">Stops are saved in the order shown here (WG's sheet order) and are never re-sorted by time — use ↑ / ↓ to change it. A stop whose time is not known yet can be left blank (shown as “Time TBC”); a time request such as “before 2pm” goes in Notes, not in the time fields. Blank stops are skipped. If anything needs fixing, nothing is saved and the page stays as typed.</p>
   </form>
   <template id="wg-stop-template">{{ stop_fields(blank_stop, '__N__') }}</template>
 </section>

@@ -6,11 +6,11 @@
   C  Crew set once on the WG Day (no per-stop crew) and applied to the whole day
   D  Truck set once; a second WG Day on the same date is refused; same-truck overlap needs override
   E  Staff Portal → the day is one job: WG OUTDOOR LIFE, date, truck, 4 STOPS, View WG Run Sheet
-  F  View WG Run Sheet → all 4 stops in time order with every field
+  F  View WG Run Sheet → all 4 stops in sheet order with every field
   G  Run Sheet PDF → all 4 stops in one PDF, in order
   H  Map (Google Maps) / Call (tel:) on every stop
   J  normal bookings unchanged (invoice, calendar, staff card, search)
-Plus: edit (same booking, stops re-sorted, delete stop), in-day duplicates need "Save anyway",
+Plus: edit (same booking, typed order kept — never re-sorted by time, delete stop), in-day duplicates need "Save anyway",
 validation saves nothing, WG Outstanding section, hourly invoice (stop payments are not
 invoice lines), no customer SMS / reminders, older per-customer bookings move into the day.
 """
@@ -141,15 +141,15 @@ def _wg_rows(day):
 
 
 def _four_stops(tag):
-    """WG's usual sheet, typed out of time order on purpose."""
+    """WG's usual sheet in sheet order (= delivery order; saved as typed, never re-sorted by time)."""
     return [
-        _stop("Jamie Dodd " + tag, "13:00", "15:00", payment_amount="440", address="9 Dodd Ave, Wembley WA"),
         _stop("Jacob Carmody " + tag, "10:00", "11:30", payment_amount="320", payment_type="YASU",
               address="15 Cassinia Rd, Duncraig WA", phone="0488 998 688"),
-        _stop("John Webb " + tag, "12:00", "13:30", payment_amount="220",
-              reference="{0} AND {1}".format(_rex(), _rex()), address="3 Webb St, Perth WA"),
         _stop("Paul Dever " + tag, "11:30", "13:30", payment_amount="330", payment_type="Confirmed",
               address="7 Canning Hwy, East Fremantle WA", phone="0456 141 788"),
+        _stop("John Webb " + tag, "12:00", "13:30", payment_amount="220",
+              reference="{0} AND {1}".format(_rex(), _rex()), address="3 Webb St, Perth WA"),
+        _stop("Jamie Dodd " + tag, "13:00", "15:00", payment_amount="440", address="9 Dodd Ave, Wembley WA"),
     ]
 
 
@@ -185,7 +185,7 @@ def test_case_a_one_booking_dashboard_one_row():
     assert b["customer_name"] == "WG Outdoor Life" and b["source"] == wg_jobs.WG_ORDER_SOURCE
     assert int(b["wg_stop_count"]) == 4 and wg_jobs.is_wg_day(b)
     stops = db.list_wg_stops(int(b["id"]))
-    assert [s["customer"] for s in stops] == [TEST_PREFIX + n + " " + tag for n in ORDER], "saved in time order"
+    assert [s["customer"] for s in stops] == [TEST_PREFIX + n + " " + tag for n in ORDER], "saved in sheet order"
     assert stops[0]["products"] == PRODUCTS and stops[0]["payment_type"] == "YASU" and float(stops[0]["payment_amount"]) == 320
     # Dashboard: TODAY & UPCOMING, one row "WG Outdoor Life · WG Day · 4 stops", no customer names
     today_iso = perth_today().isoformat()
@@ -297,7 +297,7 @@ def test_case_f_run_sheet_all_stops_in_order():
     day, tag, move_date, truck = _make_day(client, crew=[crew_name])
     html = app.test_client().get("/staff/wg/{0}".format(day["id"])).get_data(as_text=True)
     positions = [html.index(n + " " + tag) for n in ORDER]
-    assert positions == sorted(positions), "time order"
+    assert positions == sorted(positions), "sheet order"
     for i in range(1, 5):
         assert "STOP {0}".format(i) in html
     for text in ("10:00 AM – 11:30 AM", "11:30 AM – 1:30 PM", "12:00 PM – 1:30 PM", "1:00 PM – 3:00 PM",
@@ -370,8 +370,8 @@ def test_edit_resort_and_delete_stop():
     assert 'name="booking_id" value="{0}"'.format(day["id"]) in page and "Edit WG Day" in page
     assert page.count("data-wg-delete-stop") == 5, "small Delete stop on 4 stops + the template"
     stops = _four_stops(tag)
-    # Jamie moves to the morning; John Webb is deleted (not posted)
-    stops[0]["start_time"], stops[0]["finish_time"] = "08:00", "09:00"
+    # Jamie (last) gets an earlier time: it stays last — times never re-sort the stops; John Webb is deleted
+    stops[3]["start_time"], stops[3]["finish_time"] = "08:00", "09:00"
     stops = [s for s in stops if "John Webb" not in s["customer"]]
     page = _post_day(client, move_date, stops, truck=truck, booking_id=day["id"]).get_data(as_text=True)
     assert "Saved the WG Day" in page and "3 stops" in page, _flashes(page)
@@ -379,7 +379,14 @@ def test_edit_resort_and_delete_stop():
     after = dict(db.get_booking(day["id"]))
     assert int(after["wg_stop_count"]) == 3 and after["start_time"] == "08:00" and after["finish_time"] == "13:30"
     names = [s["customer"] for s in db.list_wg_stops(day["id"])]
-    assert names == [TEST_PREFIX + n + " " + tag for n in ("Jamie Dodd", "Jacob Carmody", "Paul Dever")]
+    assert names == [TEST_PREFIX + n + " " + tag for n in ("Jacob Carmody", "Paul Dever", "Jamie Dodd")], names
+    # Staff move Jamie to the top (↑ posts the stops in the new order): that order is saved.
+    page = _post_day(client, move_date, [stops[2], stops[0], stops[1]], truck=truck, booking_id=day["id"]).get_data(as_text=True)
+    assert "Saved the WG Day" in page, _flashes(page)
+    names = [s["customer"] for s in db.list_wg_stops(day["id"])]
+    assert names == [TEST_PREFIX + n + " " + tag for n in ("Jamie Dodd", "Jacob Carmody", "Paul Dever")], names
+    page = client.get("/wg-orders?date=" + move_date).get_data(as_text=True)
+    assert page.count('data-wg-move-stop="up"') == 4 and page.count('data-wg-move-stop="down"') == 4
     # Typed day times win over the stops (invoice hours)
     _post_day(client, move_date, stops, truck=truck, booking_id=day["id"], day_start="07:30", day_finish="16:00")
     after = dict(db.get_booking(day["id"]))
@@ -417,10 +424,10 @@ def test_stops_without_times_save_and_show_everywhere():
     assert (booking["start_time"], booking["finish_time"]) == ("09:00", "16:00"), "day hours kept"
     assert int(booking["wg_stop_count"]) == 6
     saved = db.list_wg_stops(day["id"])
-    expected = [names[1], names[0], names[2], names[3], names[4], names[5]]
+    expected = list(names)  # typed order, the timed stop is not moved to the top
     assert [s["customer"] for s in saved] == [TEST_PREFIX + n + " " + tag for n in expected], [s["customer"] for s in saved]
     assert [(s["start_time"] or "", s["finish_time"] or "") for s in saved] == [
-        ("10:00", "11:00"), ("", ""), ("", ""), ("", ""), ("", "15:00"), ("", "")], "no time filled in"
+        ("", ""), ("10:00", "11:00"), ("", ""), ("", ""), ("", "15:00"), ("", "")], "no time filled in"
     # Re-display (edit form): all 6, blank times stay blank, day times kept.
     form = client.get("/wg-orders?date=" + move_date).get_data(as_text=True)
     for n in names:
@@ -457,8 +464,7 @@ def test_stops_without_times_save_and_show_everywhere():
     assert len(_wg_rows(move_date)) == 1
     after = db.list_wg_stops(day["id"])
     assert len(after) == 6 and len({s["customer"] for s in after}) == 6
-    assert [s["customer"] for s in after] == [TEST_PREFIX + n + " " + tag for n in
-                                              (names[2], names[1], names[5], names[0], names[3], names[4])]
+    assert [s["customer"] for s in after] == [TEST_PREFIX + n + " " + tag for n in names], "times added → order unchanged"
     booking = dict(db.get_booking(day["id"]))
     assert (booking["start_time"], booking["finish_time"]) == ("09:00", "16:00") and int(booking["wg_stop_count"]) == 6
     # A day whose only stop has no time at all (and no day hours typed) still saves.

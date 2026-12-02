@@ -51,12 +51,65 @@ API_TIMEOUT_SECONDS = 100
 
 WARN_TIME = "Time unclear — check start / finish"
 WARN_NO_TIME = "No time on the sheet — leave blank (Time TBC) or type it"
+WARN_TIME_REQUEST = "Time unclear — a time request, not a fixed time: kept word for word in Notes"
+# Wording that makes a written time a condition / preference, not the stop's start
+# ("PREFER MORNING HAS TO BE BEFORE 2PM" is not a 2:00 PM start).
+_TIME_CONDITION_RE = re.compile(
+    r"\b(before|by|no\s+later\s+than|latest|not\s+after|after|prefer\w*|morning|afternoon|arvo|evening|"
+    r"lunch\w*|asap|any\s*time|tbc|tba|approx\w*|around|about|ish|must|has\s+to|have\s+to|needs?\s+to|"
+    r"earliest|until|till)\b",
+    re.IGNORECASE,
+)
+
+
+def time_is_request(text: Any) -> bool:
+    """True when the time wording is a condition or preference rather than a delivery time."""
+    return bool(_TIME_CONDITION_RE.search(str(text or "")))
+
+
+_CLOCK = r"\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?"
+_DEADLINE_RE = re.compile(r"\b(?:before|by|no\s+later\s+than|latest|not\s+after|until|till)\s+" + _CLOCK, re.I)
+_EARLIEST_RE = re.compile(r"\b(?:after|not\s+before|earliest)\s+" + _CLOCK, re.I)
+_PREFERRED_RE = re.compile(
+    r"\b(?:morning|afternoon|arvo|evening|lunch\w*|asap|any\s*time)\b|\b(?:around|about|approx\w*)\s+" + _CLOCK
+    + r"|\b" + _CLOCK + r"\s*-?ish\b",
+    re.I,
+)
+_TBC_RE = re.compile(r"\b(?:tbc|tba)\b", re.I)
+
+
+def time_request_parts(text: Any) -> List[Tuple[str, str]]:
+    """
+    Split a time request into what kind of time each part is, using the sheet's own words:
+    ("Preferred", "MORNING"), ("Deadline", "BEFORE 2PM"), ("Earliest", "AFTER 10AM"), ("Time", "TBC").
+    None of these is a fixed start time — the start / finish fields stay blank.
+    """
+    wording = " ".join(str(text or "").split())
+    parts: List[Tuple[str, str]] = []
+    for label, pattern in (("Preferred", _PREFERRED_RE), ("Deadline", _DEADLINE_RE),
+                           ("Earliest", _EARLIEST_RE), ("Time", _TBC_RE)):
+        for match in pattern.finditer(wording):
+            words = " ".join(match.group(0).split())
+            if (label, words) not in parts:
+                parts.append((label, words))
+    return parts
+
+
+def time_request_note(text: Any) -> str:
+    """Notes line(s) for a time request: the wording word for word, then what each part means."""
+    wording = " ".join(str(text or "").split())
+    lines = ["Time request (not a fixed start time): " + wording]
+    parts = time_request_parts(wording)
+    if parts:
+        lines.append(" · ".join("{0}: {1}".format(label, words) for label, words in parts))
+    return "\n".join(lines)
 WARN_TIME_PM = "Time read as PM — check"
 WARN_DATE = "Date unclear — check"
 WARN_DATE_WEEKDAY = "Weekday doesn't match the date — check"
 WARN_ADDRESS = "Address may need review"
 WARN_PHONE = "Phone number uncertain"
 WARN_PAYMENT = "Payment unclear — check amount / type"
+WARN_NO_PAYMENT = "No payment on the sheet — left blank, check with WG"
 WARN_CREW = "Crew not clear — choose the crew"
 WARN_NAME = "Customer name unclear"
 
@@ -203,6 +256,11 @@ def parse_text(text: str, crew_names: List[str]) -> Dict[str, Any]:
 _PROMPT = """You read delivery orders for "WG Outdoor Life" (an outdoor furniture shop) from a photo, screenshot or PDF.
 The file usually holds several orders (often a table, one row or block per order, e.g. "Yasu 1", "Yasu 2").
 Copy what is written. Do NOT guess or invent anything you cannot read clearly.
+Each order is ONE box / block (its own Name, Products, Date/Time, Address, Phone, Payment, Ready, Notes).
+Read the boxes in sheet order: top row left to right, then the next row left to right.
+Keep every field inside its own box: never move or copy text, times, payments or REX numbers from
+one box to another, and never merge two boxes — a REX number or a name mentioned in one box's notes
+stays in that box's notes. A field that is empty in a box stays "".
 
 Return ONLY a JSON object, no prose:
 {
@@ -213,7 +271,7 @@ Return ONLY a JSON object, no prose:
       "customer": "customer name",
       "products": "one product per line, keep the quantities, separated by \\n",
       "date": "date written on this order, else \\"\\"",
-      "time": "time exactly as written, e.g. \\"10-11:30\\" or \\"11:30-1:30\\"",
+      "time": "the whole Date/Time wording exactly as written, e.g. \\"10-11:30\\", \\"START AT WAREHOUSE 9AM\\", \\"PREFER MORNING HAS TO BE BEFORE 2PM\\"",
       "address": "delivery address",
       "phone": "phone number",
       "payment": "payment exactly as written, e.g. \\"YASU $320\\", \\"$330 CONFIRMED\\", \\"$220 COD\\"",
@@ -478,7 +536,16 @@ def normalize_orders(
         if not time_text and raw.get("datetime"):
             time_text = re.sub(r"\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b", " ", str(raw["datetime"]))
             time_text = re.sub(r"(?i)\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b\d{1,2}(st|nd|rd|th)\b", " ", time_text)
-        start, finish, time_warning = parse_time_range(time_text)
+        time_note = ""
+        if time_is_request(time_text):
+            # Keep the request exactly as written (e.g. both "prefer morning" and "before 2pm");
+            # never turn it into a start / finish time.
+            start, finish, time_warning = "", "", WARN_TIME_REQUEST
+            time_note = time_request_note(time_text)
+        else:
+            start, finish, time_warning = parse_time_range(time_text)
+            if not start and time_text.strip():
+                time_note = "Time: " + " ".join(str(time_text).split())  # unreadable wording is kept too
         if not start:
             warn("start_time", time_warning or (WARN_TIME if time_text.strip() else WARN_NO_TIME))
         elif time_warning or "time" in uncertain:
@@ -495,6 +562,8 @@ def normalize_orders(
         amount, ptype, pay_warning = parse_payment(raw.get("payment"))
         if pay_warning or "payment" in uncertain:
             warn("payment_amount", pay_warning or WARN_PAYMENT)
+        elif not str(raw.get("payment") or "").strip():
+            warn("payment_amount", WARN_NO_PAYMENT)  # never borrowed from another order
 
         crew_hint = str(raw.get("crew_hint") or raw.get("crew") or "").strip()
         crew_name = _match_name(crew_hint, crew_names)
@@ -510,6 +579,9 @@ def normalize_orders(
         if "products" in uncertain:
             warn("products", "Products may need review")
         notes = str(raw.get("notes") or "").replace("\r\n", "\n").strip()
+        wording = " ".join(str(time_text).split()).lower()
+        if time_note and wording not in " ".join(notes.split()).lower():
+            notes = time_note + ("\n" + notes if notes else "")
         if "notes" in uncertain:
             warn("notes", "Notes may need review")
         reference = " ".join(str(raw.get("reference") or "").split())

@@ -480,6 +480,144 @@ def test_case_k_analyse_without_times_saves_blank():
     return True
 
 
+# The 4 Dec 2026 WG sheet ("FRIDAYS DELIVERIES YASU.png"), anonymised: same 6 boxes, same layout
+# (top row left → right, then bottom row) and the same traps, but no real customer data (the repo is
+# public). Box 1's notes mention box 3's REX; box 2 has no time and no payment; box 3 has a time
+# *request* ("prefer morning" + "before 2pm") and $380 COD.
+DEC4_BOXES = [
+    {"crew_hint": "Yasu", "customer": "WG SHOW ROOM",
+     "products": "1 x Amara Table on showroom floor for Testvic delivery, and bring up a Circa Table 1500 weathered cement to replace it",
+     "time": "START AT WAREHOUSE 9AM", "address": "", "phone": "", "payment": "", "reference": "",
+     "notes": "BRING CIRCA TABLE TO SHOWROOM AND COLLECT AMARA FROM SHOWROOM FOR YOUR DELIVERY REX 9513 TESTVIC"},
+    {"crew_hint": "YASU", "customer": "GPT TESTGROUP",
+     "products": "8 X Aqua Mix Sealers Choice\n1 X Pietro Pebble 760x640x380mm H Raw Slate\n12 X Dune Side Chair Brique\n3 x Litestone Grove Table 1200dia x 750mm H 70mm Top Tapered Base White",
+     "time": "", "address": "West Deck Testfield Shopping Centre", "phone": "0400 725 001 Maintenance Team",
+     "payment": "", "reference": "REX 9300", "notes": "Deliver to West Deck - team will meet you"},
+    {"crew_hint": "YASU", "customer": "ALEXANDRA TESTVIC",
+     "products": "1 x Litestone Amara Table 1500dia x 750mm H 70mm Weathered Cement\n1 x Aqua Mix Sealers Choice Gold 473mm S/S\n6 x Dune Side Moss 310\n6 x Cushion Dune Side CANVAS ASH S/S",
+     "time": "PREFER MORNING HAS TO BE BEFORE 2PM", "address": "35 Testhouse Pde Mindarie", "phone": "0400 910 002",
+     "payment": "$380 COD", "reference": "REX 9513", "notes": "No steps good access through to rear courtyard, install and RR"},
+    {"crew_hint": "Yasu", "customer": "VERONICA TESTWARDS",
+     "products": "1 x Litestone Mason Dining Table 2400x1000x750mm H Weathered Cement 143kg - 310\n3 x Dune Side chair White - 310",
+     "time": "", "address": "126 Testson rd Subiaco", "phone": "0400 416 003", "payment": "$ 330.00 COD",
+     "reference": "REX 9874", "notes": "Laneway parking, straight through garage onto deck area\nInstall and RR"},
+    {"crew_hint": "YASU", "customer": "MARK TESTMER",
+     "products": "1 x Serralunga Pine Beach Sofa 1800x800x760mm H White 36Kgs - Matts Office",
+     "time": "", "address": "37 Testina Way City Beach", "phone": "0400 976 004", "payment": "$220 COD",
+     "reference": "REX 9530", "notes": "Just deliver to front no install"},
+    {"crew_hint": "YASU", "customer": "CBC TESTMANTLE",
+     "products": "4 x Litestone Bench Rhodes 2000 x 400 x 450 W/C - 310",
+     "time": "", "address": "Test School - 51 Testen St Fremantle", "phone": "9336 0005 - Mark Testchini",
+     "payment": "YASU QUOTING $330", "reference": "REX 9299", "notes": "Deliver, install RR. Customer advising of placement"},
+]
+DEC4_ORDER = ["WG SHOW ROOM", "GPT TESTGROUP", "ALEXANDRA TESTVIC", "VERONICA TESTWARDS", "MARK TESTMER", "CBC TESTMANTLE"]
+
+
+def test_case_l_dec4_sheet_boxes_through_run_sheet():
+    """4 Dec sheet: Analyse → form → save → Run Sheet → PDF keep all 6 boxes in sheet order, box 2 stays
+    blank (no time / payment borrowed from box 3), box 3's time request is kept word for word and does
+    not become a 2:00 PM start, box 1 keeps its REX note (not merged with box 3)."""
+    import fitz
+
+    client = _client()
+    tag = _tag()
+    boxes = [dict(b, customer=b["customer"] + " " + tag) for b in DEC4_BOXES]
+    free = _free_day()
+    day_iso = free.isoformat()
+    # Same heading style as the sheet ("Friday 4TH DECEMBER") but a free date, so runs never collide.
+    _mock_ai(boxes, date_text=free.strftime("%A ") + str(free.day) + "TH " + free.strftime("%B %Y").upper())
+    try:
+        html = _upload(client, "FRIDAYS DELIVERIES.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, day_iso=day_iso).get_data(as_text=True)
+    finally:
+        _unmock_ai()
+    cards = _cards(html)
+    names = [n + " " + tag for n in DEC4_ORDER]
+    assert _day_value(html, "move_date") == day_iso, _day_value(html, "move_date")
+    # 1) Analyse result (what the office sees before saving)
+    assert [_value(c, "customer") for c in cards] == names, [_value(c, "customer") for c in cards]
+    c1, c2, c3 = cards[0], cards[1], cards[2]
+    assert _value(c1, "start_time") == "09:00" and not _value(c1, "reference")
+    assert "REX 9513 TESTVIC" in (_value(c1, "notes") or "")
+    for field in ("start_time", "finish_time", "payment_amount"):
+        assert not _value(c2, field), (field, _value(c2, field))
+    assert _value(c2, "reference") == "REX 9300" and _value(c2, "phone") == "0400 725 001 Maintenance Team"
+    assert not _value(c3, "start_time") and not _value(c3, "finish_time"), "a time request is not a start time"
+    notes3 = _value(c3, "notes") or ""
+    assert notes3.startswith("Time request (not a fixed start time): PREFER MORNING HAS TO BE BEFORE 2PM"), notes3
+    assert "Preferred: MORNING · Deadline: BEFORE 2PM" in notes3, notes3
+    assert "PREFER MORNING" in notes3 and "BEFORE 2PM" in notes3 and "rear courtyard" in notes3
+    assert "time request" in c3
+    assert "No payment on the sheet" in c2, "unknown payment is flagged for checking, not filled in"
+    assert _value(c3, "payment_amount") == "380" and _value(c3, "reference") == "REX 9513"
+    # 2) Save (the form as analysed; address 1 typed as on #220)
+    stops = _form_stops(html)
+    stops[0]["address"] = "WG"
+    resp = _post_day(client, _day_value(html, "move_date"), stops, truck=_truck(), day_start="09:00", day_finish="16:00")
+    page = resp.get_data(as_text=True)
+    assert "Saved the WG Day" in page and "6 stops" in page, re.findall(r'flash[^>]*>([^<]*)', page)[:5]
+    day = wg_orders.find_day(_day_value(html, "move_date"))
+    saved = db.list_wg_stops(day["id"])
+    assert [s["customer"] for s in saved] == names, [s["customer"] for s in saved]
+    g, a = saved[1], saved[2]
+    assert not g["start_time"] and not g["finish_time"] and g["payment_amount"] in (None, "") and g["payment_type"] != "COD"
+    assert g["reference"] == "REX 9300" and g["address"] == "West Deck Testfield Shopping Centre"
+    assert "8 X Aqua Mix Sealers Choice" in g["products"] and g["notes"] == "Deliver to West Deck - team will meet you"
+    assert not a["start_time"] and float(a["payment_amount"]) == 380 and a["payment_type"] == "COD"
+    assert a["reference"] == "REX 9513" and a["notes"].startswith("Time request (not a fixed start time): PREFER MORNING HAS TO BE BEFORE 2PM")
+    assert "REX 9513 TESTVIC" in saved[0]["notes"] and not saved[0]["reference"]
+    booking = dict(db.get_booking(day["id"]))
+    assert (booking["start_time"], booking["finish_time"]) == ("09:00", "16:00")
+    # 3) Run Sheet and PDF: same order, box 2 blank, box 3 request shown
+    sheet = app.test_client().get("/staff/wg/{0}".format(day["id"])).get_data(as_text=True)
+    pos = [sheet.index(n) for n in names]
+    assert pos == sorted(pos), "run sheet order = sheet order"
+    block2 = sheet[pos[1]:pos[2]]
+    assert "Time TBC" in block2 and "$380" not in block2 and "COD" not in block2 and "REX 9300" in block2
+    block3 = sheet[pos[2]:pos[3]]
+    assert "Time TBC" in block3 and "PREFER MORNING HAS TO BE BEFORE 2PM" in block3 and "$380 · COD" in block3
+    assert "2:00 PM" not in sheet
+    # Every box's own phone / REX / payment stays in its own block (nothing borrowed or merged).
+    own = [("REX 9513 TESTVIC", None), ("0400 725 001", "REX 9300"), ("0400 910 002", "REX 9513"),
+           ("0400 416 003", "REX 9874"), ("0400 976 004", "REX 9530"), ("9336 0005", "REX 9299")]
+    ends = pos[1:] + [len(sheet)]
+    for i, (phone, rex) in enumerate(own):
+        block = sheet[pos[i]:ends[i]]
+        assert phone in block, (i, phone)
+        if rex:
+            assert rex in block, (i, rex)
+        others = [o for j, (o, _r) in enumerate(own) if j != i and o != "REX 9513 TESTVIC"]
+        assert not any(o in block for o in others), (i, "another box's phone")
+    assert sheet[pos[0]:pos[1]].count("REX 9513") == 1 and "9:00 AM" in sheet[:pos[0]].rsplit("STOP 1", 1)[-1]
+    pdf = app.test_client().get("/staff/wg/{0}/run-sheet.pdf".format(day["id"]))
+    text = " ".join(" ".join(p.get_text().split()) for p in fitz.open(stream=pdf.data, filetype="pdf"))
+    ppos = [text.index(n) for n in names]
+    assert ppos == sorted(ppos) and "PREFER MORNING HAS TO BE BEFORE 2PM" in text and "2:00 PM" not in text
+    assert "Deadline: BEFORE 2PM" in text and "$380 · COD" in text
+    # Staff Portal: one WG job for the day with 6 stops and the run sheet link.
+    portal = app.test_client().get("/staff?staff_id=all&range=calendar&cal_view=month&year={0}&month={1}".format(
+        int(booking["move_date"][:4]), int(booking["move_date"][5:7]))).get_data(as_text=True)
+    assert "/staff/wg/{0}".format(day["id"]) in portal and "6 STOPS" in portal.upper()
+    assert names[1] not in portal, "customer names stay on the run sheet"
+    # Edit form shows the stops in the same order; a later stop given a fixed time is NOT moved up.
+    form = client.get("/wg-orders?date=" + booking["move_date"]).get_data(as_text=True)
+    fpos = [form.index(n) for n in names]
+    assert fpos == sorted(fpos) and form.count("data-wg-move-stop=\"up\"") >= 6
+    stops = _form_stops(form)[:6]
+    stops[4]["start_time"] = "08:00"
+    page = _post_day(client, booking["move_date"], stops, truck=booking["truck_assigned"], booking_id=day["id"],
+                     day_start="09:00", day_finish="16:00").get_data(as_text=True)
+    assert "Saved the WG Day" in page, re.findall(r'flash[^>]*>([^<]*)', page)[:5]
+    again = db.list_wg_stops(day["id"])
+    assert [s["customer"] for s in again] == names and len(again) == 6, "no time sort, no duplicates"
+    assert again[4]["start_time"] == "08:00" and not again[2]["start_time"]
+    # Moving a stop (↑ / ↓ posts the stops in the new order) saves that order.
+    moved = [stops[0], stops[2], stops[1]] + stops[3:]
+    _post_day(client, booking["move_date"], moved, truck=booking["truck_assigned"], booking_id=day["id"],
+              day_start="09:00", day_finish="16:00")
+    assert [s["customer"] for s in db.list_wg_stops(day["id"])] == [names[0], names[2], names[1]] + names[3:]
+    return True
+
+
 def main():
     tests = [
         test_case_a_one_manual_stop,
@@ -494,6 +632,7 @@ def main():
         test_case_j_save_after_import_everywhere,
         test_upload_checks_and_duplicates,
         test_case_k_analyse_without_times_saves_blank,
+        test_case_l_dec4_sheet_boxes_through_run_sheet,
     ]
     passed = 0
     for test in tests:

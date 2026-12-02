@@ -121,9 +121,10 @@ def time_range_label(start: Any, finish: Any) -> str:
 stops_label = wg_jobs.stops_label
 
 
-def _stop_sort_key(stop: Dict[str, Any]) -> Tuple[str, int]:
-    """Stops with a start time in time order; stops without one after them, in the order typed."""
-    return (normalize_time_input(stop.get("start_time")) or "99:99", int(stop.get("_order") or 0))
+def _stop_sort_key(stop: Dict[str, Any]) -> Tuple[int]:
+    """Stops keep the order they were typed / read from WG's sheet (never re-sorted by time,
+    2026-12-02 #220): the sheet order is the delivery order. Staff change it with ↑ / ↓."""
+    return (int(stop.get("_order") or 0),)
 
 
 # --- day / stop dicts ---------------------------------------------------------------

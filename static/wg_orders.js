@@ -1,5 +1,7 @@
 // WG Orders page: one WG Day (date, crew, truck once) with as many stops as needed.
-// "+ Add Stop" adds a blank stop; the small "Delete stop" removes one.
+// "+ Add Stop" adds a blank stop; the small "Delete stop" removes one; ↑ / ↓ change the order.
+// The order on the page is the saved delivery order (never re-sorted by time), so after a move
+// every field is renamed "stops-<position>-<key>" to post the stops in the order shown.
 (function () {
   var rows = document.getElementById("wg-stop-rows");
   var template = document.getElementById("wg-stop-template");
@@ -14,6 +16,13 @@
   function renumber() {
     var labels = rows.querySelectorAll(".wg-stop-number");
     for (var i = 0; i < labels.length; i++) labels[i].textContent = String(i + 1);
+    var boxes = stops();
+    for (var j = 0; j < boxes.length; j++) {
+      var up = boxes[j].querySelector('[data-wg-move-stop="up"]');
+      var down = boxes[j].querySelector('[data-wg-move-stop="down"]');
+      if (up) up.disabled = j === 0;
+      if (down) down.disabled = j === boxes.length - 1;
+    }
     var n = stops().length;
     if (countEl) countEl.textContent = n + (n === 1 ? " stop" : " stops");
   }
@@ -26,7 +35,30 @@
     return false;
   }
 
+  function reindex() {
+    var boxes = stops();
+    for (var i = 0; i < boxes.length; i++) {
+      boxes[i].querySelectorAll("[name^='stops-']").forEach(function (el) {
+        el.name = el.name.replace(/^stops-[^-]+-/, "stops-" + i + "-");
+      });
+    }
+    rows.setAttribute("data-next-index", String(boxes.length));
+  }
+
   rows.addEventListener("click", function (event) {
+    var move = event.target.closest("[data-wg-move-stop]");
+    if (move) {
+      var item = move.closest("[data-wg-stop]");
+      if (move.getAttribute("data-wg-move-stop") === "up" && item.previousElementSibling) {
+        rows.insertBefore(item, item.previousElementSibling);
+      } else if (move.getAttribute("data-wg-move-stop") === "down" && item.nextElementSibling) {
+        rows.insertBefore(item.nextElementSibling, item);
+      }
+      reindex();
+      renumber();
+      move.focus();
+      return;
+    }
     var btn = event.target.closest("[data-wg-delete-stop]");
     if (!btn) return;
     var box = btn.closest("[data-wg-stop]");
