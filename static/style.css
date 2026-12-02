@@ -4662,3 +4662,10 @@ button:disabled {
 @media (max-width: 600px) {
   .furniture-link-actions .btn-sm, .furniture-suggestion-actions .btn-sm { flex: 1 1 auto; text-align: center; }
 }
+
+/* Company Gmail settings: Google account vs sender (2026-12-02) */
+.gmail-addresses { display: grid; gap: 0.4rem; margin: 0.6rem 0 0.8rem; }
+.gmail-addresses div { border: 1px solid var(--border, #dde2e6); border-radius: 8px; padding: 0.45rem 0.7rem; overflow-wrap: anywhere; }
+.gmail-addresses dt { font-size: 0.8rem; color: var(--muted); margin: 0; }
+.gmail-addresses dd { margin: 0.1rem 0 0; }
+@media (min-width: 700px) { .gmail-addresses { grid-template-columns: 1fr 1fr; } }

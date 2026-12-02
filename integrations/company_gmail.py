@@ -1,6 +1,12 @@
-"""Company Gmail (info@japaneseremovals.com): sent "Confirmed" emails -> Check to Confirm bookings.
+"""Company Gmail: sent "Confirmed" emails -> Check to Confirm bookings.
 
-Read-only (gmail.readonly) Google login of the company account, kept apart from the
+Two separate settings (config.py):
+  - COMPANY_GMAIL_ACCOUNT: the Google account the app signs in to (OAuth login hint, and the
+    account checked after connecting). Its SENT mail is read.
+  - COMPANY_GMAIL_SENDER: only sent messages whose real From address is this business address
+    are imported (mail sent from the personal address, received mail and quoted text never are).
+
+Read-only (gmail.readonly) Google login, kept apart from the
 Google Calendar login (own scopes, own token in PostgreSQL integration_settings
 "company_gmail" - nothing on disk, nothing in GitHub). Every 5 minutes a background
 thread in the web service (one worker at a time, db.try_acquire_lease) lists SENT
@@ -51,7 +57,9 @@ TICK_SECONDS = 30
 SOURCE = "gmail_confirmed"
 MAX_MESSAGES_PER_RUN = 25
 MAX_AI_ATTEMPTS = 3
-COMPANY_ADDRESSES = [config.COMPANY_GMAIL_ADDRESS, "info@japaneseremovals.com.au"]
+# "Us" in a thread: the business sender, the signed-in account and the older .com address.
+COMPANY_ADDRESSES = sorted({config.COMPANY_GMAIL_SENDER, config.COMPANY_GMAIL_ACCOUNT,
+                            "info@japaneseremovals.com", "info@japaneseremovals.com.au"})
 
 FIELD_LABELS = {
     "customer_name": "Customer name",
@@ -104,7 +112,11 @@ def status_for_page() -> Dict[str, Any]:
     return {
         "connected": bool((data.get("token_json") or "").strip()),
         "account_email": data.get("account_email") or "",
-        "expected_email": config.COMPANY_GMAIL_ADDRESS,
+        "expected_email": config.COMPANY_GMAIL_ACCOUNT,
+        "expected_account": config.COMPANY_GMAIL_ACCOUNT,
+        "sender_email": config.COMPANY_GMAIL_SENDER,
+        "account_mismatch": bool(data.get("token_json")) and (data.get("account_email") or "").lower()
+        != config.COMPANY_GMAIL_ACCOUNT,
         "enabled": bool(data.get("enabled")),
         "connected_at": data.get("connected_at") or "",
         "start_after": datetime.utcfromtimestamp(start_ms / 1000).isoformat(timespec="seconds") if start_ms else "",
@@ -119,6 +131,18 @@ def status_for_page() -> Dict[str, Any]:
     }
 
 
+def _wrong_account(data: Dict[str, Any]) -> bool:
+    """Connected earlier with another Google account than COMPANY_GMAIL_ACCOUNT."""
+    return bool((data.get("token_json") or "").strip()) and (
+        (data.get("account_email") or "").lower() != config.COMPANY_GMAIL_ACCOUNT
+    )
+
+
+def _wrong_account_message(data: Dict[str, Any]) -> str:
+    return "Connected as {0}, but the Google account to use is {1} — Disconnect, then Connect again.".format(
+        data.get("account_email") or "another account", config.COMPANY_GMAIL_ACCOUNT)
+
+
 def health_warning(data: Optional[Dict[str, Any]] = None) -> str:
     """Shown on the dashboard when checking is on but not working (login expired, no recent check)."""
     data = data if data is not None else _settings()
@@ -126,6 +150,8 @@ def health_warning(data: Optional[Dict[str, Any]] = None) -> str:
         return ""
     if not (data.get("token_json") or "").strip():
         return "Company Gmail is not connected — reconnect it in Settings."
+    if _wrong_account(data):
+        return _wrong_account_message(data)
     if data.get("last_error"):
         return str(data.get("last_error"))
     last = data.get("last_checked_at") or ""
@@ -158,7 +184,7 @@ def begin_connect(redirect_uri: str) -> Tuple[str, str]:
     auth_url, state = flow.authorization_url(
         access_type="offline",
         prompt="consent",
-        login_hint=config.COMPANY_GMAIL_ADDRESS,
+        login_hint=config.COMPANY_GMAIL_ACCOUNT,
     )
     return auth_url, state
 
@@ -174,9 +200,9 @@ def complete_connect(redirect_uri: str, authorization_response: str) -> Tuple[bo
         return False, "Gmail read permission was not granted. Please try again and allow it."
     service = build("gmail", "v1", credentials=creds, cache_discovery=False)
     account = (service.users().getProfile(userId="me").execute().get("emailAddress") or "").lower()
-    if account != config.COMPANY_GMAIL_ADDRESS:
+    if account != config.COMPANY_GMAIL_ACCOUNT:
         return False, "Signed in as {0}. Please sign in with {1}.".format(account or "another account",
-                                                                           config.COMPANY_GMAIL_ADDRESS)
+                                                                           config.COMPANY_GMAIL_ACCOUNT)
     _update(token_json=creds.to_json(), account_email=account, connected_at=_now_iso(), last_error="")
     return True, "Company Gmail connected ({0}, read-only).".format(account)
 
@@ -216,15 +242,30 @@ def thread_url(thread_id: str) -> str:
     if not thread_id:
         return ""
     return "https://mail.google.com/mail/?authuser={0}#all/{1}".format(
-        quote(config.COMPANY_GMAIL_ADDRESS), quote(thread_id)
+        quote(config.COMPANY_GMAIL_ACCOUNT), quote(thread_id)
     )
 
 
 # --- polling --------------------------------------------------------------------------
 
 
+def _search_query(extra: str) -> str:
+    return "in:sent from:{0} confirmed {1}".format(config.COMPANY_GMAIL_SENDER, extra).strip()
+
+
+def is_from_sender(msg: Dict[str, Any]) -> bool:
+    """Sent by us (SENT label) and the real From address is the business sender — Gmail's own
+    search is only a first filter; this decides."""
+    if "SENT" not in (msg.get("labelIds") or []):
+        return False
+    from email.utils import getaddresses
+
+    found = [addr.strip().lower() for _name, addr in getaddresses([parser.headers(msg).get("from", "")]) if addr]
+    return found == [config.COMPANY_GMAIL_SENDER]
+
+
 def _list_new_message_ids(service, start_after_ms: int) -> List[str]:
-    query = "in:sent confirmed after:{0}".format(max(0, start_after_ms // 1000))
+    query = _search_query("after:{0}".format(max(0, start_after_ms // 1000)))
     ids: List[str] = []
     token = None
     while True:
@@ -259,6 +300,10 @@ def poll_once(
     start_after_ms = int(data.get("start_after_ms") or 0)
     if not start_after_ms:
         return {"ok": False, "message": "Turn checking on first."}
+    if service is None and _wrong_account(data):
+        msg = _wrong_account_message(data)
+        _update(last_checked_at=_now_iso(), last_result=msg)
+        return {"ok": False, "message": msg}
     service = service or gmail_service()
     if service is None:
         msg = data.get("last_error") or "Company Gmail is not connected."
@@ -288,6 +333,8 @@ def poll_once(
             continue
         if int(msg.get("internalDate") or 0) <= start_after_ms:
             continue  # sent before checking was turned on: never imported
+        if not is_from_sender(msg):
+            continue  # personal address / received mail: never imported (not recorded either)
         messages.append(msg)
     messages.sort(key=lambda m: int(m.get("internalDate") or 0))  # oldest first
 
@@ -324,11 +371,11 @@ def preview_recent(limit: int = 3, service=None, ask=None, today_iso: str = "") 
         from dashboard_data import perth_today
 
         today_iso = perth_today().isoformat()
-    resp = service.users().messages().list(userId="me", q="in:sent confirmed newer_than:30d", maxResults=30).execute()
+    resp = service.users().messages().list(userId="me", q=_search_query("newer_than:30d"), maxResults=30).execute()
     out: List[Dict[str, Any]] = []
     for ref in resp.get("messages") or []:
         msg = service.users().messages().get(userId="me", id=ref["id"], format="full").execute()
-        if not parser.says_confirmed(msg):
+        if not is_from_sender(msg) or not parser.says_confirmed(msg):
             continue
         fields, context_used = _extract(service, msg, ask, today_iso)
         related = related_booking(msg.get("threadId") or "", fields["email"], fields["move_date"], today_iso)
@@ -372,6 +419,8 @@ def import_message(message_id: str, service=None, ask=None, today_iso: str = "")
     msg = service.users().messages().get(userId="me", id=message_id, format="full").execute()
     if "SENT" not in (msg.get("labelIds") or []):
         return {"ok": False, "message": "Only emails sent by the company can be imported."}
+    if not is_from_sender(msg):
+        return {"ok": False, "message": "Only emails sent from {0} can be imported.".format(config.COMPANY_GMAIL_SENDER)}
     if not today_iso:
         from dashboard_data import perth_today
 

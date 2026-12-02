@@ -147,7 +147,7 @@
         {% elif company_gmail_status.connected %}Connected — checking off
         {% else %}Not connected{% endif %}
       </p>
-      <p>Sent “Confirmed” emails from {{ company_gmail_status.expected_email }} become <strong>Check to Confirm</strong> bookings (read-only, no notifications).</p>
+      <p>Google account: {{ company_gmail_status.expected_account }} · sender: {{ company_gmail_status.sender_email }}. Sent “Confirmed” emails from {{ company_gmail_status.sender_email }} become <strong>Check to Confirm</strong> bookings (read-only, no notifications).</p>
       <a class="btn-primary btn-sm" href="{{ url_for('company_gmail_settings') }}">Company Gmail</a>
     </article>
 

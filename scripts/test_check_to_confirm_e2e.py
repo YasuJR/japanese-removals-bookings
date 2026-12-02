@@ -47,7 +47,8 @@ from app import app
 from dashboard_data import perth_today
 from integrations import company_gmail, email_send, gmail_confirmed_parser as parser, google_calendar, sms, sms_automation
 
-COMPANY = config.COMPANY_GMAIL_ADDRESS
+COMPANY = config.COMPANY_GMAIL_SENDER      # the From address that is imported
+ACCOUNT = config.COMPANY_GMAIL_ACCOUNT     # the Google account the app signs in to
 _n = 0
 _rng = random.Random()
 _used = set()
@@ -202,7 +203,7 @@ def _start_checking(minutes_ago=60):
     if _ORIGINAL_SETTINGS is None:
         _ORIGINAL_SETTINGS = db.get_integration_settings(company_gmail.STORAGE_KEY)
     start = int(time.time() * 1000) - minutes_ago * 60000
-    company_gmail._update(enabled=True, start_after_ms=start, token_json="{}", attempts={})
+    company_gmail._update(enabled=True, start_after_ms=start, token_json="{}", attempts={}, account_email=ACCOUNT)
     return start
 
 
@@ -500,7 +501,8 @@ def test_case_g_login_account_and_calendar_token():
     before = _ORIGINAL_SETTINGS if _ORIGINAL_SETTINGS is not None else db.get_integration_settings(company_gmail.STORAGE_KEY)
     try:
         company_gmail.google_oauth.make_flow_for_scopes = lambda uri, scopes: FakeFlow()
-        for account, ok in (("sales.sugimoto@gmail.com", False), (COMPANY, True)):
+        # Only the configured Google account may connect (not the business sender, not a stranger).
+        for account, ok in ((COMPANY, False), ("someone.else@example.com", False), (ACCOUNT, True)):
             discovery.build = lambda *a, **k: type("S", (), {
                 "users": lambda self: type("U", (), {"getProfile": lambda self, userId: _Exec({"emailAddress": account})})()})()
             company_gmail._update(token_json="")
@@ -508,7 +510,7 @@ def test_case_g_login_account_and_calendar_token():
             assert result_ok is ok, (account, msg)
             assert company_gmail.is_connected() is ok
         url, _state = company_gmail.begin_connect("http://127.0.0.1:5001/integrations/google/callback")
-        assert FakeFlow.kwargs.get("login_hint") == COMPANY and FakeFlow.kwargs.get("access_type") == "offline"
+        assert FakeFlow.kwargs.get("login_hint") == ACCOUNT and FakeFlow.kwargs.get("access_type") == "offline"
         # callback route: company login branch never writes the Calendar token file
         token_file = Path(config.GOOGLE_TOKEN_FILE)
         before_token = token_file.read_bytes() if token_file.is_file() else None
@@ -519,11 +521,69 @@ def test_case_g_login_account_and_calendar_token():
         after_token = token_file.read_bytes() if token_file.is_file() else None
         assert before_token == after_token
         page = client.get("/settings/company-gmail").get_data(as_text=True)
-        assert "read-only" in page and COMPANY in page
-        assert client.get("/settings").status_code == 200
+        assert "read-only" in page and COMPANY in page and ACCOUNT in page
+        assert "接続するGoogleアカウント" in page and "対象の差出人" in page
+        assert page.index(ACCOUNT) < page.index("対象の差出人") < page.index(COMPANY, page.index("対象の差出人"))
+        assert "This is not" not in page, "connected with the right account"
+        # A connection made earlier with another account is refused until reconnected.
+        company_gmail._update(account_email=COMPANY, token_json="{}", enabled=True, start_after_ms=1)
+        page = client.get("/settings/company-gmail").get_data(as_text=True)
+        assert "This is not" in page
+        res = company_gmail.poll_once()
+        assert res["ok"] is False and ACCOUNT in res["message"], res
+        assert ACCOUNT in company_gmail.health_warning()
+        settings_page = client.get("/settings").get_data(as_text=True)
+        assert ACCOUNT in settings_page and COMPANY in settings_page
     finally:
         company_gmail.google_oauth.make_flow_for_scopes, discovery.build = original_flow, original_build
         db.save_integration_settings(company_gmail.STORAGE_KEY, before)
+    return True
+
+
+def test_case_m_only_the_business_sender_is_imported():
+    """One Confirmed email from the business sender → exactly one Check to Confirm booking.
+    The same text sent from the personal address, a received email, and Confirmed only in quoted
+    text are never imported. Re-polling never adds a second booking."""
+    _spy()
+    start = _start_checking()
+    tag = _tag()
+    day = _free_day()
+    store, tid, customer = _thread(tag, start, "Confirmed — see you on {0}. [ok {1}]".format(day, tag))
+    ANSWERS["[case {0}]".format(tag)] = _answer(customer_name="Sender Test " + tag, email=customer, move_date=day,
+                                                num_movers=2, summary="sender " + tag)
+    ANSWERS["[p {0}]".format(tag)] = _answer(customer_name="Personal " + tag, move_date=day, num_movers=2)
+    personal ="Yasu <{0}>".format(ACCOUNT)
+    cust = "Customer <{0}>".format(customer)
+    personal_msg = gmsg("p-" + tag, "tp-" + tag, personal, cust, "Booking Confirmed [p {0}]".format(tag),
+                        "Confirmed for next week.", start + 5000)
+    personal_msg["labelIds"] = ["SENT"]
+    received = gmsg("r-" + tag, "tr-" + tag, cust, "Y <{0}>".format(COMPANY), "Confirmed?",
+                    "Hi, is my booking Confirmed?", start + 6000)
+    quoted = gmsg("q-" + tag, "tq-" + tag, "Y <{0}>".format(COMPANY), cust, "Re: thanks",
+                  "Thanks, see you then.\n\nOn Mon, 1 Jan 2026 at 9:00, Y <{0}> wrote:\n> Confirmed your booking".format(COMPANY),
+                  start + 7000)
+    # Display name pretends to be the business address, the real address is the personal one.
+    disguised = gmsg("d-" + tag, "td-" + tag, "{0} <{1}>".format(COMPANY, ACCOUNT), cust, "Confirmed",
+                     "Confirmed.", start + 8000)
+    disguised["labelIds"] = ["SENT"]
+    for m in (personal_msg, received, quoted, disguised):
+        store[m["id"]] = m
+    first = _poll(store)
+    assert first["ok"] and first["created"] == 1, first
+    assert company_gmail.is_from_sender(store["m4-" + tag])
+    for mid in ("p-" + tag, "d-" + tag, "r-" + tag):
+        assert not company_gmail.is_from_sender(store[mid]), mid
+        assert _booking_for_message(mid) is None, "never imported or recorded: " + mid
+    q = _booking_for_message("q-" + tag)
+    assert q is not None and q["outcome"] == "skipped" and not q["booking_id"], q
+    created = _booking_for_message("m4-" + tag)
+    assert created and created["booking_id"]
+    again = _poll(store)
+    assert again["created"] == 0, again
+    assert len([r for r in db.list_gmail_confirmations(500) if r["message_id"] == "m4-" + tag]) == 1
+    assert "from:{0}".format(COMPANY) in company_gmail._search_query("after:1")
+    assert company_gmail.POLL_SECONDS == 300, "5-minute interval kept"
+    assert db.get_booking(created["booking_id"])["status"] == "Check to Confirm"
     return True
 
 
@@ -678,6 +738,7 @@ def main():
         test_case_j_normal_bookings_unchanged,
         test_case_k_public_pages_and_delete_clears_email_details,
         test_case_l_preview_import_and_health,
+        test_case_m_only_the_business_sender_is_imported,
     ]
     passed = 0
     try:

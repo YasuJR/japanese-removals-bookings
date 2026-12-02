@@ -5,14 +5,23 @@
 <section class="panel">
   <p class="breadcrumb muted"><a href="{{ url_for('settings') }}">Settings</a> → Company Gmail</p>
   <h2>Company Gmail — Check to Confirm</h2>
+  <dl class="gmail-addresses">
+    <div><dt>Google account to connect / 接続するGoogleアカウント</dt><dd><strong>{{ gmail.expected_account }}</strong></dd></div>
+    <div><dt>Sender to import / 対象の差出人 (From)</dt><dd><strong>{{ gmail.sender_email }}</strong></dd></div>
+  </dl>
   <p class="hint">Every {{ gmail.poll_minutes }} minutes the app reads the <strong>sent</strong> emails of
-    {{ gmail.expected_email }} (read-only). A sent email with “Confirmed” becomes a
+    {{ gmail.expected_account }} (read-only). Only emails whose From address is {{ gmail.sender_email }} and whose
+    newly written text says “Confirmed” are used — mail sent from other addresses, received mail and “Confirmed”
+    only in quoted text are ignored. Such an email becomes a
     <span class="status-badge status-check-to-confirm">Check to Confirm</span> booking. It reaches the Staff Portal
     and calendars only after you press <strong>Confirm Booking</strong>. No email, SMS or notification is sent, and
     Gmail is never changed.</p>
 
   {% if gmail.connected %}
-  <p class="status-pill ok">Connected · {{ gmail.account_email }} · read-only</p>
+  <p class="status-pill {{ 'off' if gmail.account_mismatch else 'ok' }}">Connected · {{ gmail.account_email }} · read-only</p>
+  {% if gmail.account_mismatch %}
+  <p class="flash flash-error">This is not {{ gmail.expected_account }}. Disconnect, then Connect again with {{ gmail.expected_account }}.</p>
+  {% endif %}
   {% else %}
   <p class="status-pill off">Not connected</p>
   {% endif %}
@@ -41,7 +50,7 @@
 
   <div class="form-actions">
     {% if not gmail.connected %}
-    <a class="btn-primary" href="{{ url_for('company_gmail_connect') }}">Connect {{ gmail.expected_email }}</a>
+    <a class="btn-primary" href="{{ url_for('company_gmail_connect') }}">Connect {{ gmail.expected_account }}</a>
     {% else %}
     <form method="post">
       {% if gmail.enabled %}
