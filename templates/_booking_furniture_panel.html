@@ -1,7 +1,19 @@
 <section class="booking-details-section booking-furniture-section" id="furniture-list">
-  <h3>Furniture list</h3>
   {% set f = furniture %}
+  {% set fl_link = furniture_link or {'state': 'none', 'label': 'Not Linked', 'suggestions': []} %}
+  <div class="furniture-link-head">
+    <h3>Furniture list</h3>
+    <span class="furniture-link-badge furniture-link-{{ fl_link.state }}">{{ fl_link.label }}</span>
+  </div>
   {% if f and f.status != 'not_started' %}
+  <div class="furniture-link-actions">
+    <a class="btn-primary btn-sm" href="{{ url_for('office_furniture_list', list_id=f.id) }}">View Furniture List</a>
+    <a class="btn-secondary btn-sm" href="{{ url_for('office_furniture_pdf', list_id=f.id, download=1) }}">Download PDF</a>
+    <a class="btn-secondary btn-sm" href="{{ url_for('booking_furniture_find', booking_id=booking.id) }}">Change Furniture List</a>
+    <form method="post" action="{{ url_for('booking_furniture_unlink', booking_id=booking.id) }}" class="inline-form" onsubmit="return confirm('Unlink {{ f.public_id }} from this booking? Staff will no longer see it.');">
+      <button type="submit" class="btn-secondary btn-sm">Unlink</button>
+    </form>
+  </div>
   <dl class="booking-details-grid">
     <div><dt>Status</dt><dd>{% include '_furniture_status_badge.html' %}</dd></div>
     <div><dt>Last updated</dt><dd>{{ f.updated_display or '—' }}</dd></div>
@@ -15,7 +27,9 @@
   <p class="furniture-changed-note">Updated after first submission: {{ f.changes.count }} change{{ '' if f.changes.count == 1 else 's' }} (shown in yellow in the list and PDF).</p>
   {% endif %}
   {% if f.link_method and f.link_method != 'office' %}
-  <p class="hint">Linked automatically ({{ 'FL number in the booking' if f.link_method == 'FL number in booking' else 'same customer email / mobile' }}).</p>
+  <p class="hint">Linked automatically ({{ 'FL number in the booking' if f.link_method == 'FL number in booking' else ('same customer email / mobile' if f.link_method == 'customer contact' else f.link_method) }}).</p>
+  {% elif f.link_method == 'office' %}
+  <p class="hint">Linked by the office.</p>
   {% endif %}
   {% if f.version_count > 1 or furniture_history_lists %}
   <details class="furniture-history">
@@ -36,16 +50,55 @@
   </details>
   {% endif %}
   {% else %}
+  {% if fl_link.suggestions %}
+  <div class="furniture-suggestions">
+    <p class="hint"><strong>Possible match{{ 'es' if fl_link.suggestions|length > 1 else '' }}</strong> — not linked automatically because it is not certain. Check and link, or reject.</p>
+    <ul>
+      {% for s in fl_link.suggestions %}
+      <li class="furniture-suggestion">
+        <div><a href="{{ url_for('office_furniture_list', list_id=s.list_id) }}"><strong>{{ s.public_id }}</strong></a>
+          · {{ s.contact_name or '—' }}{% if s.contact_move_date %} · move {{ s.contact_move_date }}{% endif %}
+          · {{ s.item_count }} items · ~{{ '%.1f'|format(s.estimated_m3 or 0) }} m³{% if s.status != 'submitted' %} · <em>not sent yet</em>{% endif %}</div>
+        <div class="hint">{{ s.reasons|join(' · ') }}</div>
+        <div class="furniture-suggestion-actions">
+          <form method="post" action="{{ url_for('booking_furniture_link_list', booking_id=booking.id) }}" class="inline-form">
+            <input type="hidden" name="list_id" value="{{ s.list_id }}">
+            {% if f %}<input type="hidden" name="replace" value="1">{% endif %}
+            <button type="submit" class="btn-primary btn-sm">Link {{ s.public_id }}</button>
+          </form>
+          <form method="post" action="{{ url_for('booking_furniture_reject', booking_id=booking.id) }}" class="inline-form">
+            <input type="hidden" name="list_id" value="{{ s.list_id }}">
+            <button type="submit" class="btn-secondary btn-sm">Not this customer</button>
+          </form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
   <p class="hint">Status: <span class="furniture-status furniture-status-not_started">Not started</span>{% if f %} · link created ({{ f.public_id }}){% endif %}</p>
+  <div class="furniture-link-actions">
+    <a class="btn-primary btn-sm" href="{{ url_for('booking_furniture_find', booking_id=booking.id) }}">Find &amp; Link Furniture List</a>
+  </div>
   {% endif %}
   <div class="furniture-panel-actions">
-    <a class="btn-primary btn-sm" href="{{ url_for('booking_furniture', booking_id=booking.id) }}">Furniture list</a>
+    <a class="btn-secondary btn-sm" href="{{ url_for('booking_furniture', booking_id=booking.id) }}">{{ 'Edit list' if f and f.status != 'not_started' else 'Start a list for this booking' }}</a>
     <button type="button" class="btn-secondary btn-sm" data-furniture-copy="{{ url_for('booking_furniture_link', booking_id=booking.id) }}">Copy input link</button>
     <span class="hint furniture-copy-status" role="status" aria-live="polite"></span>
   </div>
   <input type="text" class="furniture-copy-fallback" readonly hidden aria-label="Customer furniture list link">
   {% if not f or f.status == 'not_started' %}
-  <p class="hint furniture-attach-hint">Customer already made a list on the website? Open it from <a href="{{ url_for('furniture_lists_index') }}">Furniture lists</a> (search the FL reference) and use “Link to booking #{{ booking.id }}”. Lists are linked automatically when the booking notes contain the FL reference, or when the list was sent with this customer’s email / mobile and this is their only upcoming booking.</p>
+  <p class="hint furniture-attach-hint">Website lists link automatically when the booking has the FL reference, or the customer’s own email / mobile matches one booking. Unsure matches appear above as “Possible match”. Otherwise use Find &amp; Link (search by FL number, name, email or mobile).</p>
+  {% endif %}
+  {% if furniture_log %}
+  <details class="furniture-link-log">
+    <summary>Link log</summary>
+    <ul>
+      {% for e in furniture_log %}
+      <li><span class="muted">{{ e.created_display }}</span> · {{ e.public_id }} · <strong>{{ e.event }}</strong>{% if e.trigger_name %} ({{ e.trigger_name }}){% endif %}{% if e.detail %} — {{ e.detail }}{% endif %}{% if e.username %} · {{ e.username }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
   {% endif %}
 </section>
 <script>

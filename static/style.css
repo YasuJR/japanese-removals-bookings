@@ -4635,3 +4635,30 @@ button:disabled {
 .furniture-history summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
 .furniture-history-versions, .furniture-history-lists { margin: 0.3rem 0 0; padding-left: 1.4rem; }
 .furniture-history-versions li, .furniture-history-lists li { margin: 0.15rem 0; overflow-wrap: anywhere; }
+
+/* Furniture list ↔ booking link state (2026-12-02): green linked / yellow possible / grey not linked */
+.furniture-link-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.furniture-link-head h3 { margin: 0; }
+.furniture-link-badge { display: inline-block; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 700; white-space: nowrap; border: 1px solid transparent; }
+.furniture-link-linked { background: #dff3e6; color: #11633a; border-color: #9fd6b4; }
+.furniture-link-possible { background: #fff3c4; color: #6b4e00; border-color: #f0d27a; }
+.furniture-link-none { background: #eceef0; color: #4b5560; border-color: #d3d8dd; }
+.furniture-link-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.6rem 0; }
+.furniture-link-actions .inline-form, .furniture-suggestion-actions .inline-form, .furniture-find-row .inline-form { display: inline; margin: 0; }
+.furniture-suggestions { background: #fffbea; border: 1px solid #f0d27a; border-radius: 10px; padding: 0.6rem 0.8rem; margin: 0.6rem 0; }
+.furniture-suggestions ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.furniture-suggestion { border-top: 1px dashed #ecd894; padding-top: 0.5rem; overflow-wrap: anywhere; }
+.furniture-suggestion:first-child { border-top: 0; padding-top: 0; }
+.furniture-suggestion-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.35rem; }
+.furniture-link-log { margin-top: 0.6rem; font-size: 0.85rem; }
+.furniture-link-log ul { margin: 0.4rem 0 0; padding-left: 1.1rem; overflow-wrap: anywhere; }
+.furniture-find-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+.furniture-find-form input[type="search"] { flex: 1 1 14rem; min-width: 0; }
+.furniture-find-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.furniture-find-row { border: 1px solid var(--border, #dde2e6); border-radius: 10px; padding: 0.6rem 0.8rem; display: grid; gap: 0.3rem; overflow-wrap: anywhere; }
+.furniture-find-main { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.furniture-match-cell { font-size: 0.85rem; }
+.furniture-match-summary { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+@media (max-width: 600px) {
+  .furniture-link-actions .btn-sm, .furniture-suggestion-actions .btn-sm { flex: 1 1 auto; text-align: center; }
+}

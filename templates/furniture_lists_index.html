@@ -5,7 +5,7 @@
   <div class="panel-head panel-head-wrap">
     <div class="panel-head-main">
       <h2>Furniture lists</h2>
-      <p class="hint">Customer furniture &amp; item lists. Website lists can be linked to a booking from the list page, or automatically when the booking notes contain the list reference (e.g. FL-ABC234).</p>
+      <p class="hint">Customer furniture &amp; item lists. Website lists link to their booking automatically (FL reference in the booking, or the customer’s own email / mobile). Unsure matches are shown as <span class="furniture-link-badge furniture-link-possible">Possible Match</span> — open the list or the booking to confirm.</p>
     </div>
     <a class="btn-secondary btn-sm" href="{{ url_for('furniture_volumes_admin') }}">Standard m³</a>
     <form method="post" class="furniture-lookup-form">
@@ -13,6 +13,18 @@
       <button type="submit" class="btn-secondary btn-sm">Open</button>
     </form>
   </div>
+  {% if match_counts %}
+  <div class="furniture-match-summary">
+    <span class="hint">Sent website lists:</span>
+    <span class="furniture-link-badge furniture-link-linked">{{ match_counts.linked }} linked</span>
+    <span class="furniture-link-badge furniture-link-possible">{{ match_counts.possible }} possible match</span>
+    <span class="furniture-link-badge furniture-link-none">{{ match_counts.not_linked }} not linked</span>
+    <form method="post" class="inline-form">
+      <input type="hidden" name="action" value="recheck">
+      <button type="submit" class="btn-secondary btn-sm">Re-check all now</button>
+    </form>
+  </div>
+  {% endif %}
   {% if lists %}
   <div class="table-scroll">
     <table class="sheet">
@@ -28,7 +40,15 @@
             {% if f.booking_id %}
             <a href="{{ url_for('view_booking', booking_id=f.booking_id) }}">#{{ f.booking_id }} · {{ f.booking_customer or '—' }}</a>
             {% else %}
-            <span class="muted">Not linked</span>{% if f.contact_name or f.contact_phone %} · {{ f.contact_name }} {{ f.contact_phone }}{% endif %}
+            {% set sugg = suggestions.get(f.id) if suggestions else None %}
+            {% if sugg %}
+            <span class="furniture-link-badge furniture-link-possible">Possible Match</span>
+            {% for s in sugg[:2] %}<a href="{{ url_for('view_booking', booking_id=s.booking_id) }}">#{{ s.booking_id }} · {{ s.customer_name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+            {% else %}
+            <span class="furniture-link-badge furniture-link-none">Not Linked</span>
+            {% endif %}
+            {% if f.contact_name or f.contact_phone %} · {{ f.contact_name }} {{ f.contact_phone }}{% endif %}
+            {% if f.match_reason and f.source == 'website' and f.status != 'not_started' %}<div class="hint furniture-match-cell">{{ f.match_reason }}</div>{% endif %}
             {% endif %}
           </td>
           <td class="center">{{ '%.1f'|format(f.estimated_m3 or 0) }}</td>
@@ -43,6 +63,16 @@
   </div>
   {% else %}
   <p class="empty">No furniture lists yet.</p>
+  {% endif %}
+  {% if link_log %}
+  <details class="furniture-link-log">
+    <summary>Link log (latest {{ link_log|length }})</summary>
+    <ul>
+      {% for e in link_log %}
+      <li><span class="muted">{{ e.created_display }}</span> · <a href="{{ url_for('office_furniture_list', list_id=e.list_id) }}">{{ e.public_id }}</a>{% if e.booking_id %} → <a href="{{ url_for('view_booking', booking_id=e.booking_id) }}">#{{ e.booking_id }}</a>{% endif %} · <strong>{{ e.event }}</strong>{% if e.trigger_name %} ({{ e.trigger_name }}){% endif %}{% if e.detail %} — {{ e.detail }}{% endif %}{% if e.username %} · {{ e.username }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
   {% endif %}
 </section>
 {% endblock %}

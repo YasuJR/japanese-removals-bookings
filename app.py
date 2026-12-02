@@ -79,6 +79,7 @@ import double_booking
 import furniture_catalog
 import furniture_enquiry
 import furniture_lists
+import furniture_matching
 import furniture_pdf
 import furniture_volume_refs
 import furniture_volumes
@@ -1623,6 +1624,7 @@ def ceo_dashboard():
 @app.route("/dashboard", endpoint="dashboard", methods=["GET", "POST"])
 @auth.login_required
 def dashboard():
+    furniture_matching.maybe_sweep("periodic (Dashboard)")
     today = perth_today()
     active_filter = request.args.get("filter", "all").strip().lower()
     valid_filters = {key for key, _ in job_status.DASHBOARD_FILTERS}
@@ -2654,7 +2656,9 @@ def new_booking():
         booking_id = _create_booking_from_data(data)
         _save_job_costs_from_form(booking_id, request.form, is_new=True)
         _apply_new_booking_override(booking_id, override_applied, db_conflicts)
-        _flash_integration_messages(services.after_booking_created(booking_id))
+        _flash_integration_messages(
+            services.after_booking_created(booking_id, extra_text=request.form.get("paste_text", ""))
+        )
         flash("Booking saved (reference #{0}).".format(booking_id), "success")
         return redirect(url_for("ceo_dashboard"))
 
@@ -2755,10 +2759,14 @@ def view_booking(booking_id):
     if row is None:
         flash("Booking not found.", "error")
         return redirect(url_for("all_bookings"))
+    furniture_link = {"state": "none", "label": "Not Linked", "suggestions": []}
+    furniture_log = []
     try:
-        furniture_lists.auto_link_from_booking_text(row)
+        furniture_lists.auto_link_for_booking(dict(row), trigger="booking page")
         furniture = furniture_lists.get_for_booking(booking_id)
         furniture_history_lists = furniture_lists.history_lists_for_booking(booking_id)
+        furniture_link = furniture_matching.link_state_for_booking(booking_id, furniture)
+        furniture_log = furniture_matching.recent_log(limit=8, booking_id=booking_id)
     except Exception:
         app.logger.exception("Furniture list lookup failed for booking %s", booking_id)
         furniture = None
@@ -2768,6 +2776,8 @@ def view_booking(booking_id):
         booking=row,
         furniture=furniture,
         furniture_history_lists=furniture_history_lists,
+        furniture_link=furniture_link,
+        furniture_log=furniture_log,
         wg_day=wg_orders.run_sheet(row) if wg_jobs.is_wg_day(dict(row)) else None,
         gmail_review=company_gmail.review_for_booking(dict(row)),
         **_view_booking_extras(row),
@@ -3192,9 +3202,21 @@ def staff_wg_run_sheet_pdf(booking_id):
     )
 
 
+def _office_username() -> str:
+    try:
+        return str(g.user["username"]) if g.get("user") else ""
+    except Exception:
+        return ""
+
+
 @app.route("/furniture-lists", methods=["GET", "POST"], endpoint="furniture_lists_index")
 @auth.login_required
 def furniture_lists_index():
+    if request.method == "POST" and request.form.get("action") == "recheck":
+        counts = furniture_matching.rematch_all(trigger="office: re-check all")
+        flash("Re-checked {checked} unlinked list(s): {linked} linked, {possible} possible match, "
+              "{not_linked} not linked.".format(**counts), "success")
+        return redirect(url_for("furniture_lists_index"))
     if request.method == "POST":
         code = request.form.get("code", "")
         row = furniture_lists.get_by_public_id(code)
@@ -3202,8 +3224,14 @@ def furniture_lists_index():
             return redirect(url_for("office_furniture_list", list_id=row["id"]))
         flash("No furniture list found for {0}.".format(code.strip() or "that code"), "error")
         return redirect(url_for("furniture_lists_index"))
+    furniture_matching.maybe_sweep("periodic (Furniture lists page)")
+    lists = furniture_lists.list_recent()
     return render_template(
-        "furniture_lists_index.html", lists=furniture_lists.list_recent()
+        "furniture_lists_index.html",
+        lists=lists,
+        suggestions=furniture_matching.suggestion_map([f["id"] for f in lists if not f.get("booking_id")]),
+        match_counts=furniture_matching.summary_counts(),
+        link_log=furniture_matching.recent_log(limit=40),
     )
 
 
@@ -3255,11 +3283,15 @@ def office_furniture_list(list_id):
         try:
             if action == "link":
                 booking_id = int(str(request.form.get("booking_id") or "").strip().lstrip("#") or 0)
-                furniture_lists.link_to_booking(row["id"], booking_id)
+                furniture_lists.link_to_booking(row["id"], booking_id, user=_office_username())
                 flash("Linked {0} to booking #{1}.".format(row["public_id"], booking_id), "success")
             elif action == "unlink":
-                furniture_lists.unlink(row["id"])
-                flash("Unlinked {0}.".format(row["public_id"]), "success")
+                furniture_lists.unlink(row["id"], user=_office_username())
+                flash("Unlinked {0}. It will not be linked to that booking automatically again.".format(row["public_id"]), "success")
+            elif action == "reject":
+                booking_id = int(str(request.form.get("booking_id") or "").strip().lstrip("#") or 0)
+                furniture_matching.reject_pair(row["id"], booking_id, _office_username())
+                flash("OK — {0} will not be suggested for booking #{1} again.".format(row["public_id"], booking_id), "success")
             elif action == "status":
                 furniture_lists.set_status(row, request.form.get("status", ""), editor="office")
                 flash("Status updated.", "success")
@@ -3275,6 +3307,7 @@ def office_furniture_list(list_id):
     return _furniture_editor_page(
         row,
         "office",
+        list_suggestions=furniture_matching.suggestions_for_list(row["id"]) if not row.get("booking_id") else [],
         status_labels=furniture_lists.STATUS_LABELS,
         summary=furniture_catalog.annotate_changes(
             furniture_catalog.summarize(row["content"]), row["changes"]
@@ -3286,7 +3319,8 @@ def _furniture_pdf_download(row):
     pdf = furniture_pdf.render_list_pdf(row, photo_count=int(row.get("photo_count") or 0))
     response = app.make_response(pdf)
     response.headers["Content-Type"] = "application/pdf"
-    response.headers["Content-Disposition"] = 'inline; filename="furniture-list-{0}.pdf"'.format(row["public_id"])
+    disposition = "attachment" if request.args.get("download") == "1" else "inline"
+    response.headers["Content-Disposition"] = '{0}; filename="furniture-list-{1}.pdf"'.format(disposition, row["public_id"])
     return _furniture_private(response)
 
 
@@ -3358,6 +3392,63 @@ def booking_furniture_link(booking_id):
     )
 
 
+@app.route("/bookings/<int:booking_id>/furniture/find", methods=["GET"], endpoint="booking_furniture_find")
+@auth.login_required
+def booking_furniture_find(booking_id):
+    """Find & Link: unlinked website lists, best match for this booking first."""
+    booking = db.get_booking(booking_id)
+    if booking is None:
+        flash("Booking not found.", "error")
+        return redirect(url_for("all_bookings"))
+    query = (request.args.get("q") or "").strip()[:120]
+    current = furniture_lists.get_for_booking(booking_id)
+    return render_template(
+        "booking_furniture_find.html",
+        booking=booking,
+        query=query,
+        current=current if current and current.get("status") != "not_started" else None,
+        results=furniture_matching.search_lists_for_booking(dict(booking), query),
+    )
+
+
+@app.route("/bookings/<int:booking_id>/furniture/link-list", methods=["POST"], endpoint="booking_furniture_link_list")
+@auth.login_required
+def booking_furniture_link_list(booking_id):
+    try:
+        list_id = int(request.form.get("list_id") or 0)
+        row = furniture_lists.link_to_booking(
+            list_id, booking_id, user=_office_username(), replace=request.form.get("replace") == "1"
+        )
+        flash("Linked furniture list {0}.".format(row["public_id"]), "success")
+    except (ValueError, furniture_lists.FurnitureError) as exc:
+        flash(str(exc) or "Could not link the furniture list.", "error")
+    return redirect(url_for("view_booking", booking_id=booking_id) + "#furniture-list")
+
+
+@app.route("/bookings/<int:booking_id>/furniture/unlink", methods=["POST"], endpoint="booking_furniture_unlink")
+@auth.login_required
+def booking_furniture_unlink(booking_id):
+    current = furniture_lists.get_for_booking(booking_id)
+    if current:
+        furniture_lists.unlink(current["id"], user=_office_username())
+        flash("Unlinked {0}. It will not be linked to this booking automatically again.".format(current["public_id"]), "success")
+    return redirect(url_for("view_booking", booking_id=booking_id) + "#furniture-list")
+
+
+@app.route("/bookings/<int:booking_id>/furniture/reject", methods=["POST"], endpoint="booking_furniture_reject")
+@auth.login_required
+def booking_furniture_reject(booking_id):
+    try:
+        list_id = int(request.form.get("list_id") or 0)
+    except ValueError:
+        list_id = 0
+    row = furniture_lists.get_by_id(list_id) if list_id else None
+    if row:
+        furniture_matching.reject_pair(row["id"], booking_id, _office_username())
+        flash("OK — {0} will not be suggested for this booking again.".format(row["public_id"]), "success")
+    return redirect(url_for("view_booking", booking_id=booking_id) + "#furniture-list")
+
+
 @app.route("/bookings/<int:booking_id>/furniture/attach", methods=["POST"], endpoint="booking_furniture_attach")
 @auth.login_required
 def booking_furniture_attach(booking_id):
@@ -3367,7 +3458,9 @@ def booking_furniture_attach(booking_id):
         flash("No furniture list found for {0}.".format(code.strip() or "that code"), "error")
     else:
         try:
-            furniture_lists.link_to_booking(row["id"], booking_id)
+            furniture_lists.link_to_booking(
+                row["id"], booking_id, user=_office_username(), replace=request.form.get("replace") == "1"
+            )
             flash("Linked furniture list {0}.".format(row["public_id"]), "success")
         except furniture_lists.FurnitureError as exc:
             flash(str(exc), "error")

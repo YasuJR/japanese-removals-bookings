@@ -117,6 +117,9 @@ def contact_from_headers(headers: Any) -> Dict[str, str]:
         "contact_email": text("X-JR-Customer-Email", 160),
         "contact_phone": text("X-JR-Customer-Phone", 40),
         "contact_move_date": move_date,
+        # Optional, for a future website theme: moving from / to (helps matching).
+        "contact_pickup": text("X-JR-Pickup-Address", 200),
+        "contact_delivery": text("X-JR-Delivery-Address", 200),
     }
     return {k: v for k, v in contact.items() if v}
 

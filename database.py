@@ -394,9 +394,58 @@ def _ensure_furniture_list_tables(conn) -> None:
         # How the list got its booking: office / FL number in booking / customer contact.
         ("linked_at", "TEXT NOT NULL DEFAULT ''"),
         ("link_method", "TEXT NOT NULL DEFAULT ''"),
+        # Optional "Moving from / to" on the website list (furniture_matching uses them).
+        ("contact_pickup", "TEXT NOT NULL DEFAULT ''"),
+        ("contact_delivery", "TEXT NOT NULL DEFAULT ''"),
+        # Last automatic match result for an unlinked list: linked / possible / not_linked + why.
+        ("match_status", "TEXT NOT NULL DEFAULT ''"),
+        ("match_reason", "TEXT NOT NULL DEFAULT ''"),
+        ("match_checked_at", "TEXT NOT NULL DEFAULT ''"),
     ):
         if column not in existing:
             conn.execute("ALTER TABLE furniture_lists ADD COLUMN {0} {1}".format(column, ddl))
+    # Possible matches shown to the office (status open / dismissed = "not this customer" / closed).
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS furniture_link_suggestions (
+            id {pk},
+            list_id INTEGER NOT NULL,
+            booking_id INTEGER NOT NULL,
+            score INTEGER NOT NULL DEFAULT 0,
+            reasons TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
+        """.format(pk="SERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT")
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_furniture_link_suggestions_pair "
+        "ON furniture_link_suggestions(list_id, booking_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_furniture_link_suggestions_booking "
+        "ON furniture_link_suggestions(booking_id, status)"
+    )
+    # Every automatic / manual link, unlink, rejection and failed match (with the reason).
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS furniture_link_log (
+            id {pk},
+            created_at TEXT NOT NULL DEFAULT '',
+            list_id INTEGER,
+            public_id TEXT NOT NULL DEFAULT '',
+            booking_id INTEGER,
+            event TEXT NOT NULL DEFAULT '',
+            trigger_name TEXT NOT NULL DEFAULT '',
+            score INTEGER,
+            detail TEXT NOT NULL DEFAULT '',
+            username TEXT NOT NULL DEFAULT ''
+        )
+        """.format(pk="SERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT")
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_furniture_link_log_list ON furniture_link_log(list_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_furniture_link_log_booking ON furniture_link_log(booking_id)")
     # Every submitted version of a list (history + "what changed since last time"). Never deleted.
     conn.execute(
         """

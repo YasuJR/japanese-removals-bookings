@@ -1212,6 +1212,13 @@ def parse_pasted_text(
         "delivery_address": delivery,
     }
     notes = _extract_notes(message, interim, asides + _paren_notes)
+    # Keep the website furniture list reference (FL-XXXXXX) so the booking links to that list.
+    import furniture_lists
+
+    notes = furniture_lists.PUBLIC_ID_RE.sub(lambda m: "FL-" + m.group(1).upper(), notes)
+    for public_id in furniture_lists.public_ids_in(message):
+        if public_id not in furniture_lists.public_ids_in(notes):
+            notes = (notes + "\n" if notes else "") + "Furniture list: {0}".format(public_id)
 
     fields = {
         "customer_name": customer_name,

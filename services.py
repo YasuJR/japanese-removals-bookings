@@ -65,27 +65,27 @@ def _persist_booking_extras(booking_id: int, data: Dict[str, Any]) -> None:
         )
 
 
-def link_furniture_lists(booking: Dict[str, Any]) -> List[str]:
-    """Link the customer's website furniture list(s) to this booking (FL number in the notes, or
-    a certain email / mobile match). Never blocks a save."""
+def link_furniture_lists(booking: Dict[str, Any], extra_text: str = "", trigger: str = "booking saved") -> List[str]:
+    """Link the customer's website furniture list(s) to this booking (FL number in the notes or
+    the pasted enquiry, or a certain contact match — furniture_matching). Never blocks a save."""
     try:
         import furniture_lists
 
-        linked = furniture_lists.auto_link_for_booking(booking)
+        linked = furniture_lists.auto_link_for_booking(booking, extra_text=extra_text, trigger=trigger)
     except Exception:
         logger.exception("Furniture list auto-link failed for booking %s", booking.get("id"))
         return []
     return ["Furniture list {0} linked to this booking.".format(row["public_id"]) for row in linked]
 
 
-def after_booking_created(booking_id: int) -> List[str]:
-    """Calendar + optional SMS on new booking."""
+def after_booking_created(booking_id: int, extra_text: str = "") -> List[str]:
+    """Calendar + optional SMS on new booking. ``extra_text`` = the pasted enquiry (FL number)."""
     messages = []
     row = db.get_booking(booking_id)
     if not row:
         return messages
     booking = booking_to_dict(row)
-    messages.extend(link_furniture_lists(booking))
+    messages.extend(link_furniture_lists(booking, extra_text=extra_text, trigger="booking created"))
 
     if job_status.display(booking) in ("Pending", job_status.CHECK_TO_CONFIRM):
         return messages
@@ -163,7 +163,8 @@ def after_booking_updated(
     if not row:
         return messages
     booking = booking_to_dict(row)
-    messages.extend(link_furniture_lists(booking))
+    confirmed_now = str(booking.get("status") or "") == "Confirmed" and str(previous_status or "") not in ("", "Confirmed")
+    messages.extend(link_furniture_lists(booking, trigger="booking confirmed" if confirmed_now else "booking saved"))
     pending_to_confirmed = confirmed_automation.is_pending_to_confirmed(
         booking, previous_status
     )

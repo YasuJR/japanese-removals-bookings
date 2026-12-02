@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Find furniture list — #{{ booking.id }}{% endblock %}
+{% block content %}
+<section class="panel furniture-find">
+  <div class="panel-head panel-head-wrap">
+    <div class="panel-head-main">
+      <h2>Find &amp; Link Furniture List</h2>
+      <p class="hint">Booking <a href="{{ url_for('view_booking', booking_id=booking.id) }}">#{{ booking.id }} · {{ booking.customer_name }}</a> · {{ booking.move_date }}{% if booking.phone %} · {{ booking.phone }}{% endif %}{% if booking.email %} · {{ booking.email }}{% endif %}</p>
+      {% if current %}<p class="hint">Linked now: <strong>{{ current.public_id }}</strong>. Linking another list replaces it (the old one is unlinked and kept).</p>{% endif %}
+    </div>
+  </div>
+  <form method="get" class="furniture-find-form">
+    <label for="fl-find-q" class="sr-only">Search</label>
+    <input id="fl-find-q" type="search" name="q" value="{{ query }}" placeholder="FL number, name, email or mobile" autocomplete="off">
+    <button type="submit" class="btn-primary btn-sm">Search</button>
+    {% if query %}<a class="btn-secondary btn-sm" href="{{ url_for('booking_furniture_find', booking_id=booking.id) }}">Best matches</a>{% endif %}
+  </form>
+  <p class="hint">{% if query %}Unlinked website lists matching “{{ query }}”.{% else %}Unlinked website lists that look most like this booking (phone written as 04… or +61…, upper / lower case and spacing do not matter).{% endif %}</p>
+  {% if results %}
+  <ul class="furniture-find-results">
+    {% for r in results %}
+    <li class="furniture-find-row">
+      <div class="furniture-find-main">
+        <a href="{{ url_for('office_furniture_list', list_id=r.id) }}"><strong>{{ r.public_id }}</strong></a>
+        <span class="furniture-status furniture-status-{{ r.status }}">{{ r.status_label }}</span>
+        {% if r.match_score >= 60 %}<span class="furniture-link-badge furniture-link-linked">Strong match</span>{% elif r.match_score >= 30 %}<span class="furniture-link-badge furniture-link-possible">Possible match</span>{% endif %}
+      </div>
+      <div>{{ r.contact_name or '—' }} · {{ r.contact_phone or '—' }} · {{ r.contact_email or '—' }}{% if r.contact_move_date %} · move {{ r.contact_move_date }}{% endif %}</div>
+      <div class="hint">{{ r.item_count }} items · ~{{ '%.1f'|format(r.estimated_m3 or 0) }} m³ · updated {{ r.updated_display }}{% if r.match_reasons %} · {{ r.match_reasons|join(', ') }}{% endif %}</div>
+      <form method="post" action="{{ url_for('booking_furniture_link_list', booking_id=booking.id) }}" class="inline-form">
+        <input type="hidden" name="list_id" value="{{ r.id }}">
+        {% if current %}<input type="hidden" name="replace" value="1">{% endif %}
+        <button type="submit" class="btn-primary btn-sm">{{ 'Replace with' if current else 'Link' }} {{ r.public_id }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty-state">No unlinked website list found{% if query %} for “{{ query }}”{% endif %}. Lists already linked to another booking are not shown.</p>
+  {% endif %}
+</section>
+{% endblock %}

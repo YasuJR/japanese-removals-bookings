@@ -33,6 +33,7 @@
     </div>
   </details>
   <a class="staff-job-btn staff-furniture-pdf" href="{{ url_for('staff_furniture_pdf', token=fl.token) }}" target="_blank" rel="noopener">View Furniture PDF</a>
+  <a class="staff-job-btn staff-furniture-pdf staff-furniture-download" href="{{ url_for('staff_furniture_pdf', token=fl.token, download=1) }}" download>Download PDF</a>
   {% else %}
   <p class="staff-furniture-none"><span class="staff-furniture-kicker">Furniture List:</span> Not submitted</p>
   {% endif %}

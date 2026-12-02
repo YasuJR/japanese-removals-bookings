@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import secrets
 from datetime import datetime, timezone
@@ -27,6 +28,8 @@ import config
 import database as db
 import furniture_catalog as catalog
 import furniture_volumes
+
+logger = logging.getLogger(__name__)
 
 STATUS_NOT_STARTED = "not_started"
 STATUS_IN_PROGRESS = "in_progress"
@@ -61,7 +64,8 @@ _LIST_COLUMNS = (
     "contact_email, contact_phone, contact_move_date, return_url, content_json, "
     "estimated_m3, item_count, photo_count, created_at, updated_at, submitted_at, "
     "last_edited_by, enquiry_received_at, enquiry_fetch_count, baseline_json, baseline_at, "
-    "superseded_by_id, superseded_at, linked_at, link_method"
+    "superseded_by_id, superseded_at, linked_at, link_method, contact_pickup, contact_delivery, "
+    "match_status, match_reason"
 )
 # A booking can have several lists over time (a customer re-sent a new one). The current list is
 # the one not replaced by a newer list; older ones stay linked as history.
@@ -260,7 +264,7 @@ def list_recent(limit: int = 200) -> List[Dict[str, Any]]:
         rows = conn.execute(
             "SELECT f.id, f.public_id, f.booking_id, f.source, f.status, f.contact_name, "
             "f.contact_email, f.contact_phone, f.contact_move_date, f.estimated_m3, "
-            "f.item_count, f.photo_count, f.created_at, f.updated_at, f.submitted_at, "
+            "f.item_count, f.photo_count, f.created_at, f.updated_at, f.submitted_at, f.match_status, f.match_reason, "
             "b.customer_name AS booking_customer, b.move_date AS booking_move_date "
             "FROM furniture_lists f LEFT JOIN bookings b ON b.id = f.booking_id "
             "ORDER BY f.updated_at DESC, f.id DESC LIMIT ?",
@@ -340,6 +344,8 @@ def _clean_contact(raw: Dict[str, Any]) -> Dict[str, str]:
         "contact_email": text("email", 160),
         "contact_phone": text("phone", 40),
         "contact_move_date": move_date,
+        "contact_pickup": text("pickup", 200),
+        "contact_delivery": text("delivery", 200),
     }
 
 
@@ -395,7 +401,20 @@ def save_content(
     if submit:
         # "Send list" (existing-booking link) = a new version when the content changed.
         record_version(int(row["id"]), source=editor)
-    return get_by_id(row["id"])
+    fresh = get_by_id(row["id"])
+    if fresh and not fresh.get("booking_id") and fresh.get("source") == SOURCE_WEBSITE:
+        # List created / updated: try to match it now (a draft only gets "Possible Match").
+        try:
+            import furniture_matching
+
+            linked = furniture_matching.rematch_list(
+                fresh, trigger="list saved by " + editor[:20], suggest_only=(editor == "customer")
+            )
+            if linked:
+                fresh = get_by_id(row["id"])
+        except Exception:
+            logger.exception("Furniture list match on save failed for %s", row.get("id"))
+    return fresh
 
 
 def set_status(row: Dict[str, Any], status: str, editor: str) -> Dict[str, Any]:
@@ -424,23 +443,27 @@ def freeze_baseline(conn, row: Dict[str, Any]) -> None:
     )
 
 
-def link_to_booking(list_id: int, booking_id: int) -> Dict[str, Any]:
+def link_to_booking(list_id: int, booking_id: int, user: str = "", replace: bool = False) -> Dict[str, Any]:
+    """Office link. ``replace`` = "Change Furniture List": the booking's current list is unlinked
+    first (and never linked back to it automatically)."""
     row = get_by_id(list_id)
     if not row:
         raise FurnitureError("Furniture list not found.")
     if not db.get_booking(booking_id):
         raise FurnitureError("Booking #{0} not found.".format(booking_id))
-    existing = get_for_booking(booking_id)
-    if existing and int(existing["id"]) != int(row["id"]):
-        raise FurnitureError(
-            "Booking #{0} already has furniture list {1}. Unlink it first.".format(
-                booking_id, existing["public_id"]
-            )
-        )
     if row.get("booking_id") and int(row["booking_id"]) != int(booking_id):
         raise FurnitureError(
-            "{0} is already linked to booking #{1}.".format(row["public_id"], row["booking_id"])
+            "{0} is already linked to booking #{1}. Unlink it there first.".format(row["public_id"], row["booking_id"])
         )
+    existing = get_for_booking(booking_id)
+    if existing and int(existing["id"]) != int(row["id"]):
+        if not replace:
+            raise FurnitureError(
+                "Booking #{0} already has furniture list {1}. Use “Change” to replace it.".format(
+                    booking_id, existing["public_id"]
+                )
+            )
+        unlink(existing["id"], user=user, reason="replaced by {0}".format(row["public_id"]))
     with db.get_connection() as conn:
         conn.execute(
             "UPDATE furniture_lists SET booking_id = ?, linked_at = ?, link_method = ? WHERE id = ?",
@@ -448,10 +471,19 @@ def link_to_booking(list_id: int, booking_id: int) -> Dict[str, Any]:
         )
         _adopt_versions(conn, int(row["id"]), int(booking_id))
         conn.commit()
+    try:
+        import furniture_matching
+
+        furniture_matching.record_manual(row, booking_id, "linked by office", user)
+    except Exception:
+        logger.exception("Furniture link log failed for %s", row.get("id"))
     return get_by_id(row["id"])
 
 
-def unlink(list_id: int) -> None:
+def unlink(list_id: int, user: str = "", reason: str = "") -> None:
+    """Office unlink. The pair is remembered as "not this customer", so automatic matching never
+    links the list back to that booking."""
+    before = get_by_id(list_id)
     with db.get_connection() as conn:
         conn.execute(
             "UPDATE furniture_lists SET booking_id = NULL, superseded_by_id = NULL, superseded_at = '', "
@@ -466,7 +498,19 @@ def unlink(list_id: int) -> None:
             "UPDATE furniture_lists SET superseded_by_id = NULL, superseded_at = '' WHERE superseded_by_id = ?",
             (int(list_id),),
         )
+        conn.execute(
+            "UPDATE furniture_lists SET match_status = '', match_reason = ? WHERE id = ?",
+            ("Unlinked by the office.", int(list_id)),
+        )
         conn.commit()
+    if before and before.get("booking_id"):
+        try:
+            import furniture_matching
+
+            furniture_matching.reject_pair(int(list_id), int(before["booking_id"]), user,
+                                           trigger="office: unlink" + (" ({0})".format(reason) if reason else ""))
+        except Exception:
+            logger.exception("Furniture unlink log failed for %s", list_id)
 
 
 def delete_list(list_id: int) -> None:
@@ -719,52 +763,47 @@ def backfill_versions(conn) -> int:
 
 # ---------------------------------------------------------------- automatic linking
 #
-# Safety rules (no wrong customer):
+# The matching rules live in furniture_matching.py (scores, Possible Match, log). Safety rules:
 # * a list already linked to a booking is never moved to another booking automatically;
 # * only website lists (flow A) are linked automatically; existing-booking lists already have one;
 # * an FL number in the booking is not enough when the list's own phone / email clearly belong to
-#   someone else;
-# * contact matching needs the same email or mobile, the same move date when the list has one, and
-#   exactly ONE active booking for that contact — otherwise nothing is linked (office links by hand);
+#   someone else (the office's own email / phone never count as the customer's);
 # * a customer name alone never links anything.
-
-LINK_WINDOW_DAYS = 120
 
 
 def _norm_email(value: Any) -> str:
-    text = str(value or "").strip().lower()
-    return text if "@" in text else ""
+    import furniture_matching
+
+    return furniture_matching.norm_email(value)
 
 
 def _norm_phone(value: Any) -> str:
-    digits = re.sub(r"\D", "", str(value or ""))
-    if digits.startswith("61") and len(digits) >= 11:
-        digits = "0" + digits[2:]
-    return digits[-9:] if len(digits) >= 8 else ""
+    import furniture_matching
 
-
-def _contact_matches(row: Dict[str, Any], booking: Dict[str, Any]) -> bool:
-    email, phone = _norm_email(row.get("contact_email")), _norm_phone(row.get("contact_phone"))
-    return bool(
-        (email and email == _norm_email(booking.get("email")))
-        or (phone and phone == _norm_phone(booking.get("phone")))
-    )
+    return furniture_matching.norm_phone(value)
 
 
 def contact_conflict(row: Dict[str, Any], booking: Dict[str, Any]) -> bool:
-    """The list names a phone / email and the booking has them too, but none of them match."""
+    """The list names a phone / email and the booking has them too, but none of them match
+    (office placeholder email / phone on either side are ignored)."""
+    import furniture_matching as fm
+
+    office_phone = fm.norm_phone(getattr(config, "COMPANY_PHONE", ""))
+
+    def email(v):
+        e = fm.norm_email(v)
+        return "" if fm.is_office_email(e, set()) else e
+
+    def phone(v):
+        p = fm.norm_phone(v)
+        return "" if p == office_phone else p
+
     pairs = [
-        (_norm_email(row.get("contact_email")), _norm_email(booking.get("email"))),
-        (_norm_phone(row.get("contact_phone")), _norm_phone(booking.get("phone"))),
+        (email(row.get("contact_email")), email(booking.get("email"))),
+        (phone(row.get("contact_phone")), phone(booking.get("phone"))),
     ]
     comparable = [(a, b) for a, b in pairs if a and b]
     return bool(comparable) and not any(a == b for a, b in comparable)
-
-
-def _move_date_ok(row: Dict[str, Any], booking: Dict[str, Any]) -> bool:
-    wanted = str(row.get("contact_move_date") or "").strip()
-    have = str(booking.get("move_date") or "").strip()[:10]
-    return not wanted or not have or wanted == have
 
 
 def _activity_at(row: Dict[str, Any]) -> str:
@@ -816,55 +855,25 @@ def public_ids_in(text: Any) -> List[str]:
     return seen
 
 
-def _today_iso() -> str:
-    return datetime.now(ZoneInfo(config.TIMEZONE)).date().isoformat()
-
-
-def _active_bookings_for_contact(email: str, phone: str) -> List[Dict[str, Any]]:
-    """Not-cancelled bookings from today on whose email or mobile is this contact.
-
-    Compared in Python after normalising both sides: phones are stored as typed
-    ("0411 270 966", "+61 411…"), so a SQL LIKE on the digits would miss them — and missing one
-    booking would make an ambiguous customer look unambiguous.
-    """
-    if not email and not phone:
-        return []
-    with db.get_connection() as conn:
-        rows = conn.execute(
-            "SELECT id, customer_name, email, phone, move_date, status FROM bookings "
-            "WHERE move_date >= ? AND COALESCE(status, '') <> 'Cancelled'",
-            (_today_iso(),),
-        ).fetchall()
-    out = []
-    for raw in rows:
-        booking = dict(raw)
-        booking["move_date"] = str(booking.get("move_date") or "")[:10]
-        if (email and _norm_email(booking.get("email")) == email) or (
-            phone and _norm_phone(booking.get("phone")) == phone
-        ):
-            out.append(booking)
-    return out
-
-
 def auto_link_list(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """A website list was just sent: link it to the customer's booking when exactly one active
-    booking has the same email / mobile (and move date, when the list gives one)."""
+    """A website list was just sent (enquiry): match it against every booking now
+    (``furniture_matching``: certain → linked, unsure → "Possible Match" for the office)."""
     if not row or row.get("booking_id") or row.get("source") != SOURCE_WEBSITE:
         return None
-    email, phone = _norm_email(row.get("contact_email")), _norm_phone(row.get("contact_phone"))
-    candidates = [b for b in _active_bookings_for_contact(email, phone) if _move_date_ok(row, b)]
-    if len(candidates) != 1:
-        return None
-    return link_as_update(row, int(candidates[0]["id"]), "customer contact")
+    import furniture_matching
+
+    return furniture_matching.rematch_list(row, trigger="website enquiry")
 
 
-def auto_link_for_booking(booking: Any, extra_text: str = "") -> List[Dict[str, Any]]:
-    """A booking was created / saved: link website lists that belong to it.
+def auto_link_for_booking(booking: Any, extra_text: str = "", trigger: str = "booking saved") -> List[Dict[str, Any]]:
+    """A booking was created / saved / confirmed: link website lists that belong to it.
 
-    1. FL numbers in its notes (or ``extra_text``, e.g. the email thread it came from);
-    2. otherwise a recently sent, unlinked website list with the same email / mobile, when this
-       booking is the only active booking for that contact.
+    1. FL numbers in its notes (or ``extra_text``: the email thread / pasted enquiry it came from),
+       unless the list's own email AND mobile clearly belong to someone else;
+    2. then every open list this booking could own is re-matched (``furniture_matching``).
     """
+    import furniture_matching
+
     data = dict(booking or {})
     if not data.get("id"):
         return []
@@ -872,41 +881,48 @@ def auto_link_for_booking(booking: Any, extra_text: str = "") -> List[Dict[str, 
     linked: List[Dict[str, Any]] = []
     for public_id in public_ids_in("{0}\n{1}".format(data.get("notes") or "", extra_text or "")):
         row = get_by_public_id(public_id)
-        if not row or row.get("booking_id") or row.get("source") != SOURCE_WEBSITE:
+        if not row or row.get("source") != SOURCE_WEBSITE:
+            continue
+        if row.get("booking_id"):
+            if int(row["booking_id"]) != booking_id:
+                with db.get_connection() as conn:
+                    furniture_matching.log_event(
+                        conn, event="not linked", list_row=row, booking_id=booking_id, trigger=trigger,
+                        detail="{0} is in booking #{1} but already linked to booking #{2}.".format(
+                            public_id, booking_id, row["booking_id"]),
+                    )
+                    conn.commit()
+            continue
+        if (int(row["id"]), booking_id) in furniture_matching._rejected_pairs([row["id"]]):
             continue
         if contact_conflict(row, data):
+            with db.get_connection() as conn:
+                furniture_matching.log_event(
+                    conn, event="not linked", list_row=row, booking_id=booking_id, trigger=trigger,
+                    detail="{0} is in booking #{1}, but the list's email and mobile belong to someone else.".format(
+                        public_id, booking_id),
+                )
+                conn.commit()
             continue
-        result = link_as_update(row, booking_id, "FL number in booking")
+        result = link_as_update(row, booking_id, furniture_matching.METHOD_FL)
         if result:
+            with db.get_connection() as conn:
+                conn.execute(
+                    "UPDATE furniture_lists SET match_status = ?, match_reason = ? WHERE id = ?",
+                    (furniture_matching.STATUS_LINKED, "FL number in booking #{0}".format(booking_id), int(row["id"])),
+                )
+                conn.execute(
+                    "UPDATE furniture_link_suggestions SET status = 'closed' WHERE list_id = ? AND status = 'open'",
+                    (int(row["id"]),),
+                )
+                furniture_matching.log_event(conn, event="linked", list_row=row, booking_id=booking_id,
+                                             trigger=trigger, detail="Automatic: FL number in the booking.")
+                conn.commit()
             linked.append(result)
-    if linked or str(data.get("status") or "") == "Cancelled":
+    if str(data.get("status") or "") == "Cancelled":
         return linked
-    email, phone = _norm_email(data.get("email")), _norm_phone(data.get("phone"))
-    if not email and not phone:
-        return linked
-    cutoff = datetime.fromtimestamp(
-        datetime.now(timezone.utc).timestamp() - LINK_WINDOW_DAYS * 86400, timezone.utc
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with db.get_connection() as conn:
-        rows = conn.execute(
-            "SELECT {0} FROM furniture_lists WHERE booking_id IS NULL AND source = ? AND status = ? "
-            "AND updated_at >= ? ORDER BY id".format(_LIST_COLUMNS),
-            (SOURCE_WEBSITE, STATUS_SUBMITTED, cutoff),
-        ).fetchall()
-    for raw in rows:
-        row = dict(raw)
-        if not _contact_matches(row, data) or not _move_date_ok(row, data):
-            continue
-        others = [
-            b for b in _active_bookings_for_contact(
-                _norm_email(row.get("contact_email")), _norm_phone(row.get("contact_phone"))
-            )
-            if int(b["id"]) != booking_id and _move_date_ok(row, b)
-        ]
-        if others:
-            continue  # the same customer has another booking: the office decides
-        result = link_as_update(_row_dict(row), booking_id, "customer contact")
-        if result:
+    for result in furniture_matching.rematch_for_booking(data, trigger=trigger):
+        if all(int(r["id"]) != int(result["id"]) for r in linked):
             linked.append(result)
     return linked
 
@@ -1225,6 +1241,8 @@ def editor_state(row: Dict[str, Any]) -> Dict[str, Any]:
             "email": row.get("contact_email") or "",
             "phone": row.get("contact_phone") or "",
             "move_date": row.get("contact_move_date") or "",
+            "pickup": row.get("contact_pickup") or "",
+            "delivery": row.get("contact_delivery") or "",
         },
         "photos": list_photos(row["id"]),
         "estimated_m3": row["estimated_m3"],

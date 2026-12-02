@@ -45,9 +45,35 @@
         <div><dt>Submitted</dt><dd>{{ row.submitted_display or '—' }}</dd></div>
         {% if row.source == 'website' %}
         <div><dt>Website enquiry</dt><dd>{% if row.enquiry_received_at %}Received {{ row.enquiry_display }} (PDF attached to the enquiry email{% if row.enquiry_fetch_count and row.enquiry_fetch_count > 1 %}, fetched {{ row.enquiry_fetch_count }}×{% endif %}){% else %}Not sent yet — draft{% endif %}</dd></div>
-        <div><dt>Contact (from list)</dt><dd>{{ row.contact_name or '—' }} · {{ row.contact_phone or '—' }} · {{ row.contact_email or '—' }}{% if row.contact_move_date %} · move {{ row.contact_move_date }}{% endif %}</dd></div>
+        <div><dt>Contact (from list)</dt><dd>{{ row.contact_name or '—' }} · {{ row.contact_phone or '—' }} · {{ row.contact_email or '—' }}{% if row.contact_move_date %} · move {{ row.contact_move_date }}{% endif %}{% if row.contact_pickup or row.contact_delivery %} · {{ row.contact_pickup or '?' }} → {{ row.contact_delivery or '?' }}{% endif %}</dd></div>
+        {% if not row.booking_id %}
+        <div><dt>Automatic match</dt><dd>{% if row.match_status == 'possible' %}<span class="fl-match fl-match-possible">Possible Match</span>{% else %}<span class="fl-match fl-match-none">Not Linked</span>{% endif %}{% if row.match_reason %} · {{ row.match_reason }}{% endif %}</dd></div>
+        {% endif %}
         {% endif %}
       </dl>
+      {% if not row.booking_id and list_suggestions %}
+      <div class="fl-suggestions">
+        <h2>Possible matches</h2>
+        <ul>
+          {% for s in list_suggestions %}
+          <li>
+            <a href="{{ url_for('view_booking', booking_id=s.booking_id) }}">#{{ s.booking_id }} · {{ s.customer_name }}</a> · {{ s.move_date }} · {{ s.status }}
+            <span class="fl-muted">({{ s.reasons|join(', ') }})</span>
+            <form method="post" class="fl-inline-form">
+              <input type="hidden" name="action" value="link">
+              <input type="hidden" name="booking_id" value="{{ s.booking_id }}">
+              <button type="submit" class="fl-btn fl-btn-primary">Link to #{{ s.booking_id }}</button>
+            </form>
+            <form method="post" class="fl-inline-form">
+              <input type="hidden" name="action" value="reject">
+              <input type="hidden" name="booking_id" value="{{ s.booking_id }}">
+              <button type="submit" class="fl-btn fl-btn-secondary">Not this customer</button>
+            </form>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
       <div class="fl-office-actions">
         <div class="fl-copy">
           <label for="fl-customer-url">Customer link (private — only send to this customer)</label>
@@ -115,6 +141,8 @@
         <label>Mobile<input type="tel" name="phone" autocomplete="tel" inputmode="tel" maxlength="40" data-contact="phone"></label>
         <label>Email<input type="email" name="email" autocomplete="email" maxlength="160" data-contact="email" autocapitalize="off"></label>
         <label>Moving date<input type="date" name="move_date" data-contact="move_date"></label>
+        <label>Moving from <span class="fl-opt">(suburb or address)</span><input type="text" name="pickup" autocomplete="off" maxlength="200" data-contact="pickup"></label>
+        <label>Moving to <span class="fl-opt">(suburb or address)</span><input type="text" name="delivery" autocomplete="off" maxlength="200" data-contact="delivery"></label>
       </div>
     </section>
     {% endif %}
