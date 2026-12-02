@@ -50,6 +50,7 @@
       <p class="wgr-stop-actions">
         {% if s.map_url %}<a class="wgr-btn" href="{{ s.map_url }}" target="_blank" rel="noopener noreferrer">Map</a>{% else %}<span class="wgr-btn wgr-btn-disabled">Map</span>{% endif %}
         {% if s.tel_href %}<a class="wgr-btn" href="{{ s.tel_href }}">Call</a>{% else %}<span class="wgr-btn wgr-btn-disabled">Call</span>{% endif %}
+        {% if s.sms_href %}<a class="wgr-btn" href="{{ s.sms_href }}">Text</a>{% else %}<span class="wgr-btn wgr-btn-disabled" aria-disabled="true">Text</span>{% endif %}
       </p>
     </article>
     {% else %}

@@ -343,6 +343,23 @@ def test_case_h_map_and_call_each_stop():
     assert len(maps) == 4 and len(calls) == 4, (len(maps), len(calls))
     assert "query=15%20Cassinia%20Rd%2C%20Duncraig%20WA" in maps[0]
     assert calls[0] == "tel:+61488998688" and calls[1] == "tel:+61456141788"
+    texts = re.findall(r'href="(sms:[^"]+)">Text<', html)
+    assert texts == ["sms:0488998688", "sms:0456141788", "sms:0488998688", "sms:0488998688"], texts
+    assert html.count(">Map<") == 4 and html.count(">Call<") == 4 and html.count(">Text<") == 4, "one set per stop"
+    # No phone: Call and Text are shown disabled (no link), Map still works.
+    move_date = _free_day()
+    tag2 = _tag()
+    page = _post_day(client, move_date, [_stop("No Phone " + tag2, "09:00", "10:00", phone=""),
+                                         _stop("With Phone " + tag2, "11:00", "12:00", phone="+61 411 222 333")],
+                     truck=_truck()).get_data(as_text=True)
+    assert "Saved the WG Day" in page, _flashes(page)
+    day2 = wg_orders.find_day(move_date)
+    html2 = app.test_client().get("/staff/wg/{0}".format(day2["id"])).get_data(as_text=True)
+    first, second = html2.split("No Phone " + tag2, 1)[1].split("With Phone " + tag2, 1)
+    assert '<span class="wgr-btn wgr-btn-disabled" aria-disabled="true">Text</span>' in first and "sms:" not in first
+    assert '<span class="wgr-btn wgr-btn-disabled">Call</span>' in first and "tel:" not in first
+    assert 'href="sms:0411222333">Text<' in second and 'href="tel:+61411222333">Call<' in second
+    assert html2.count(">Text<") == 2
     return True
 
 

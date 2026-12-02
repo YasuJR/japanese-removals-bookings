@@ -33,7 +33,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import database as db
 import double_booking
 import wg_jobs
-from booking_helpers import google_maps_url, tel_href
+from booking_helpers import google_maps_url, sms_href, tel_href
 from booking_times import duration_hours_from_times, format_time_12h, normalize_time_input
 from crew import active_crew_names, crew_from_storage, crew_storage_value
 
@@ -549,6 +549,7 @@ def stop_view(stop: Dict[str, Any], number: int) -> Dict[str, Any]:
         "payment_display": " · ".join(part for part in (format_amount(amount), stop.get("payment_type") or "") if part),
         "map_url": google_maps_url(stop.get("address")),
         "tel_href": tel_href(stop.get("phone")),
+        "sms_href": sms_href(stop.get("phone")),  # Text: Messages opens with this number, staff type the text
     }
 
 
