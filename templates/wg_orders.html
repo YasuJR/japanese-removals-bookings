@@ -29,7 +29,7 @@
       <input type="text" name="{{ p }}customer" value="{{ o.customer or '' }}" autocomplete="off">
       {{ warn_msgs(o, 'customer') }}
     </label>
-    <label class="{{ warn_class(o, 'start_time') }}">{{ bl('Start time *', '開始時間') }}
+    <label class="{{ warn_class(o, 'start_time') }}">{{ bl('Start time', '開始時間') }}
       <input type="time" name="{{ p }}start_time" value="{{ o.start_time or '' }}">
       {{ warn_msgs(o, 'start_time') }}
     </label>
@@ -223,7 +223,7 @@
       <button type="button" class="btn-secondary" id="wg-stop-add">+ Add Stop</button>
       <button type="submit" class="btn-primary" id="wg-save-day">Save WG Day</button>
     </div>
-    <p class="hint">Stops are saved in start-time order. Blank stops are skipped. If anything needs fixing, nothing is saved and the page stays as typed.</p>
+    <p class="hint">Stops are saved in start-time order; a stop whose time is not known yet can be left blank (shown as “Time TBC”, after the timed stops, in the order typed). Blank stops are skipped. If anything needs fixing, nothing is saved and the page stays as typed.</p>
   </form>
   <template id="wg-stop-template">{{ stop_fields(blank_stop, '__N__') }}</template>
 </section>

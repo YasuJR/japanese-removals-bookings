@@ -109,8 +109,10 @@ def format_amount(amount: Any) -> str:
 def time_range_label(start: Any, finish: Any) -> str:
     start_hm = normalize_time_input(start)
     finish_hm = normalize_time_input(finish)
-    if not start_hm:
+    if not start_hm and not finish_hm:
         return "Time TBC"
+    if not start_hm:
+        return "Finish {0}".format(format_time_12h(finish_hm))
     if not finish_hm:
         return format_time_12h(start_hm)
     return "{0} – {1}".format(format_time_12h(start_hm), format_time_12h(finish_hm))
@@ -120,6 +122,7 @@ stops_label = wg_jobs.stops_label
 
 
 def _stop_sort_key(stop: Dict[str, Any]) -> Tuple[str, int]:
+    """Stops with a start time in time order; stops without one after them, in the order typed."""
     return (normalize_time_input(stop.get("start_time")) or "99:99", int(stop.get("_order") or 0))
 
 
@@ -259,8 +262,8 @@ def validate_stop(stop: Dict[str, Any]) -> List[str]:
     errors = []
     if not stop["customer"]:
         errors.append("Customer name is required.")
-    if not stop["start_time"]:
-        errors.append("Start time is required.")
+    # Start / finish are optional (WG often sends stops with the time "TBC"); a blank time is
+    # saved blank and shown as "Time TBC" — never filled in automatically.
     if stop["finish_time"] and stop["start_time"]:
         if duration_hours_from_times(stop["start_time"], stop["finish_time"]) is None:
             errors.append("Finish time must be after start time.")

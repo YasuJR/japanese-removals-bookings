@@ -50,6 +50,7 @@ API_URL = "https://api.anthropic.com/v1/messages"
 API_TIMEOUT_SECONDS = 100
 
 WARN_TIME = "Time unclear — check start / finish"
+WARN_NO_TIME = "No time on the sheet — leave blank (Time TBC) or type it"
 WARN_TIME_PM = "Time read as PM — check"
 WARN_DATE = "Date unclear — check"
 WARN_DATE_WEEKDAY = "Weekday doesn't match the date — check"
@@ -479,7 +480,7 @@ def normalize_orders(
             time_text = re.sub(r"(?i)\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b\d{1,2}(st|nd|rd|th)\b", " ", time_text)
         start, finish, time_warning = parse_time_range(time_text)
         if not start:
-            warn("start_time", time_warning or WARN_TIME)
+            warn("start_time", time_warning or (WARN_TIME if time_text.strip() else WARN_NO_TIME))
         elif time_warning or "time" in uncertain:
             warn("start_time", time_warning or WARN_TIME)
 

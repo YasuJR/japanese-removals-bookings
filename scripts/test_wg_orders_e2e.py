@@ -372,6 +372,86 @@ def test_edit_resort_and_delete_stop():
     return True
 
 
+def test_stops_without_times_save_and_show_everywhere():
+    """1 stop with a start time + 5 with the time still TBC (Booking #220 case): saves, shows on the
+    form, run sheet and PDF; day hours 9:00 AM – 4:00 PM kept; adding a time later never duplicates."""
+    import fitz
+
+    client = _client()
+    _, crew_name = _crew("Tbc")
+    move_date = _free_day()
+    truck = _truck()
+    tag = _tag()
+    names = ["TBC One", "Timed Two", "TBC Three", "TBC Four", "Finish Five", "TBC Six"]
+    stops = [
+        _stop(names[0] + " " + tag, "", "", address="1 One St, Perth WA"),
+        _stop(names[1] + " " + tag, "10:00", "11:00", address="2 Two St, Perth WA"),
+        _stop(names[2] + " " + tag, "", "", address="3 Three St, Perth WA", phone="0411 222 333"),
+        _stop(names[3] + " " + tag, "", "", address="4 Four St, Perth WA"),
+        _stop(names[4] + " " + tag, "", "15:00", address="5 Five St, Perth WA"),
+        _stop(names[5] + " " + tag, "", "", address="6 Six St, Perth WA", notes="Call 30 min before"),
+    ]
+    page = _post_day(client, move_date, stops, crew=[crew_name], truck=truck,
+                     day_start="09:00", day_finish="16:00").get_data(as_text=True)
+    assert "Saved the WG Day" in page and "6 stops" in page, _flashes(page)
+    assert "Start time is required" not in page
+    day = wg_orders.find_day(move_date)
+    booking = dict(db.get_booking(day["id"]))
+    assert (booking["start_time"], booking["finish_time"]) == ("09:00", "16:00"), "day hours kept"
+    assert int(booking["wg_stop_count"]) == 6
+    saved = db.list_wg_stops(day["id"])
+    expected = [names[1], names[0], names[2], names[3], names[4], names[5]]
+    assert [s["customer"] for s in saved] == [TEST_PREFIX + n + " " + tag for n in expected], [s["customer"] for s in saved]
+    assert [(s["start_time"] or "", s["finish_time"] or "") for s in saved] == [
+        ("10:00", "11:00"), ("", ""), ("", ""), ("", ""), ("", "15:00"), ("", "")], "no time filled in"
+    # Re-display (edit form): all 6, blank times stay blank, day times kept.
+    form = client.get("/wg-orders?date=" + move_date).get_data(as_text=True)
+    for n in names:
+        assert n + " " + tag in form, n
+    assert form.count('start_time" value=""') >= 5
+    assert 'name="day_start" value="09:00"' in form and 'name="day_finish" value="16:00"' in form
+    assert "Start time *" not in form
+    # Run sheet: 6 stops with every field; TBC / one-sided times.
+    html = app.test_client().get("/staff/wg/{0}".format(day["id"])).get_data(as_text=True)
+    for i in range(1, 7):
+        assert "STOP {0}".format(i) in html
+    assert html.count("Time TBC") == 4 and "Finish 3:00 PM" in html and "10:00 AM – 11:00 AM" in html
+    for text in [n + " " + tag for n in names] + ["3 Three St, Perth WA", "0411 222 333", "1 x Aqua Mix Sealer",
+                                                   "Call 30 min before", "6 stops", "9:00 AM – 4:00 PM"]:
+        assert text in html, text
+    positions = [html.index(n + " " + tag) for n in expected]
+    assert positions == sorted(positions)
+    # PDF: all 6 too.
+    pdf = app.test_client().get("/staff/wg/{0}/run-sheet.pdf".format(day["id"]))
+    assert pdf.status_code == 200
+    text = " ".join(" ".join(p.get_text().split()) for p in fitz.open(stream=pdf.data, filetype="pdf"))
+    for n in names:
+        assert n + " " + tag in text, n
+    assert text.count("Time TBC") == 4 and "Finish 3:00 PM" in text and "6 Six St, Perth WA" in text and "6 stops" in text
+    assert "STOP 6" in text
+    # Staff Portal / dashboard count: 6 stops.
+    assert wg_jobs.stops_label(len(saved)) in app.test_client().get("/staff/wg/{0}".format(day["id"])).get_data(as_text=True)
+    # Later the times arrive: add them to two stops and save again → still 6 stops, one WG Day, no duplicates.
+    stops[2]["start_time"], stops[2]["finish_time"] = "08:00", "09:00"
+    stops[5]["start_time"] = "13:00"
+    page = _post_day(client, move_date, stops, crew=[crew_name], truck=truck, booking_id=day["id"],
+                     day_start="09:00", day_finish="16:00").get_data(as_text=True)
+    assert "Saved the WG Day" in page and "6 stops" in page and "Possible duplicate" not in page, _flashes(page)
+    assert len(_wg_rows(move_date)) == 1
+    after = db.list_wg_stops(day["id"])
+    assert len(after) == 6 and len({s["customer"] for s in after}) == 6
+    assert [s["customer"] for s in after] == [TEST_PREFIX + n + " " + tag for n in
+                                              (names[2], names[1], names[5], names[0], names[3], names[4])]
+    booking = dict(db.get_booking(day["id"]))
+    assert (booking["start_time"], booking["finish_time"]) == ("09:00", "16:00") and int(booking["wg_stop_count"]) == 6
+    # A day whose only stop has no time at all (and no day hours typed) still saves.
+    other = _free_day()
+    page = _post_day(client, other, [_stop("Only TBC " + tag, "", "", address="9 Nine St, Perth WA")],
+                     truck=_truck()).get_data(as_text=True)
+    assert "Saved the WG Day" in page and "1 stop" in page, _flashes(page)
+    return True
+
+
 def test_duplicates_and_validation():
     client = _client()
     move_date = _free_day()
@@ -483,6 +563,7 @@ def main():
         test_case_g_pdf_all_stops,
         test_case_h_map_and_call_each_stop,
         test_edit_resort_and_delete_stop,
+        test_stops_without_times_save_and_show_everywhere,
         test_duplicates_and_validation,
         test_wg_outstanding_and_no_customer_messages,
         test_older_bookings_move_into_day,

@@ -449,6 +449,37 @@ def test_upload_checks_and_duplicates():
     return True
 
 
+def test_case_k_analyse_without_times_saves_blank():
+    """A WG sheet with no times (TBC) → Analyse leaves the times blank (no made-up time), warns,
+    and "Save WG Day" saves every stop with blank times."""
+    client = _client()
+    tag = _tag()
+    orders = [{"crew_hint": "", "customer": "No Time {0} {1}".format(i, tag), "products": "1 x Table", "time": "",
+               "address": "{0} Tbc St, Duncraig WA".format(i), "phone": "0400 000 11{0}".format(i), "payment": "$50 COD",
+               "reference": _rex(), "notes": "Time TBC by WG", "uncertain": []} for i in range(1, 4)]
+    orders.insert(1, {"crew_hint": "", "customer": "Has Time " + tag, "products": "1 x Chair", "time": "9-10",
+                      "address": "8 Timed St, Duncraig WA", "phone": "0400 000 120", "payment": "$40 COD",
+                      "reference": _rex(), "notes": "", "uncertain": []})
+    day_iso = _free_day().isoformat()
+    _mock_ai(orders)
+    try:
+        html = _upload(client, "sheet.jpg", b"\xff\xd8\xff\xe0" + b"\x00" * 64, day_iso=day_iso).get_data(as_text=True)
+    finally:
+        _unmock_ai()
+    cards = _cards(html)
+    assert len(cards) == 4, len(cards)
+    blank = [c for c in cards if "No Time" in c]
+    assert all(_value(c, "start_time") in ("", None) and _value(c, "finish_time") in ("", None) for c in blank)
+    assert all("No time on the sheet" in c for c in blank)
+    resp = _post_day(client, _day_value(html, "move_date"), _form_stops(html), truck=_truck())
+    page = resp.get_data(as_text=True)
+    assert "Saved the WG Day" in page and "4 stops" in page, re.findall(r'flash[^>]*>([^<]*)', page)[:5]
+    saved = _stops_named("No Time ")
+    mine = [s for s in saved if s["customer"].endswith(tag)]
+    assert len(mine) == 3 and all(not s["start_time"] and not s["finish_time"] for s in mine)
+    return True
+
+
 def main():
     tests = [
         test_case_a_one_manual_stop,
@@ -462,6 +493,7 @@ def main():
         test_case_i_analyse_does_not_create_bookings,
         test_case_j_save_after_import_everywhere,
         test_upload_checks_and_duplicates,
+        test_case_k_analyse_without_times_saves_blank,
     ]
     passed = 0
     for test in tests:
