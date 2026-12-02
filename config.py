@@ -103,14 +103,15 @@ DEFAULT_DRIVER_ORIGIN = _env(
 GOOGLE_CALENDAR_ENABLED = _env_bool("GOOGLE_CALENDAR_ENABLED")
 GMAIL_INBOX_ENABLED = _env_bool("GMAIL_INBOX_ENABLED")
 # Company Gmail (integrations/company_gmail.py): sent "Confirmed" emails -> Check to Confirm.
-# Two different addresses:
+# Two settings (both default to the Google Workspace mailbox info@japaneseremovals.com — MX is
+# Google, and the owner sends customer confirmations from that address on the iPhone, so the
+# sent copy is in that mailbox's Sent Mail; checked 2026-12-02):
 #   COMPANY_GMAIL_ACCOUNT = the Google account the app signs in to (OAuth login hint + the account
-#                           check after connecting; its Sent mail is read).
-#   COMPANY_GMAIL_SENDER  = the only From address that is imported (the business address the
-#                           owner sends confirmations from inside that Gmail).
-COMPANY_GMAIL_ACCOUNT = (_env("COMPANY_GMAIL_ACCOUNT") or "sales.sugimoto@gmail.com").strip().lower()
+#                           check after connecting); its Sent mail is read (read-only).
+#   COMPANY_GMAIL_SENDER  = the only real From address that is imported.
+COMPANY_GMAIL_ACCOUNT = (_env("COMPANY_GMAIL_ACCOUNT") or "info@japaneseremovals.com").strip().lower()
 COMPANY_GMAIL_SENDER = (
-    _env("COMPANY_GMAIL_SENDER") or _env("COMPANY_GMAIL_ADDRESS") or "info@japaneseremovals.com.au"
+    _env("COMPANY_GMAIL_SENDER") or _env("COMPANY_GMAIL_ADDRESS") or "info@japaneseremovals.com"
 ).strip().lower()
 # Kept for older code paths: the business address (= the sender).
 COMPANY_GMAIL_ADDRESS = COMPANY_GMAIL_SENDER

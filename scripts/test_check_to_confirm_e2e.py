@@ -49,6 +49,8 @@ from integrations import company_gmail, email_send, gmail_confirmed_parser as pa
 
 COMPANY = config.COMPANY_GMAIL_SENDER      # the From address that is imported
 ACCOUNT = config.COMPANY_GMAIL_ACCOUNT     # the Google account the app signs in to
+PERSONAL = "owner.personal@gmail.example"  # stand-in for the owner's personal address (never imported)
+OTHER_DOMAIN = "info@japaneseremovals.com.au"  # the GITS mailbox: a different sender, never imported
 _n = 0
 _rng = random.Random()
 _used = set()
@@ -502,7 +504,7 @@ def test_case_g_login_account_and_calendar_token():
     try:
         company_gmail.google_oauth.make_flow_for_scopes = lambda uri, scopes: FakeFlow()
         # Only the configured Google account may connect (not the business sender, not a stranger).
-        for account, ok in ((COMPANY, False), ("someone.else@example.com", False), (ACCOUNT, True)):
+        for account, ok in ((PERSONAL, False), ("someone.else@example.com", False), (ACCOUNT, True)):
             discovery.build = lambda *a, **k: type("S", (), {
                 "users": lambda self: type("U", (), {"getProfile": lambda self, userId: _Exec({"emailAddress": account})})()})()
             company_gmail._update(token_json="")
@@ -526,7 +528,7 @@ def test_case_g_login_account_and_calendar_token():
         assert page.index(ACCOUNT) < page.index("対象の差出人") < page.index(COMPANY, page.index("対象の差出人"))
         assert "This is not" not in page, "connected with the right account"
         # A connection made earlier with another account is refused until reconnected.
-        company_gmail._update(account_email=COMPANY, token_json="{}", enabled=True, start_after_ms=1)
+        company_gmail._update(account_email=PERSONAL, token_json="{}", enabled=True, start_after_ms=1)
         page = client.get("/settings/company-gmail").get_data(as_text=True)
         assert "This is not" in page
         res = company_gmail.poll_once()
@@ -552,7 +554,7 @@ def test_case_m_only_the_business_sender_is_imported():
     ANSWERS["[case {0}]".format(tag)] = _answer(customer_name="Sender Test " + tag, email=customer, move_date=day,
                                                 num_movers=2, summary="sender " + tag)
     ANSWERS["[p {0}]".format(tag)] = _answer(customer_name="Personal " + tag, move_date=day, num_movers=2)
-    personal ="Yasu <{0}>".format(ACCOUNT)
+    personal = "Yasu <{0}>".format(PERSONAL)
     cust = "Customer <{0}>".format(customer)
     personal_msg = gmsg("p-" + tag, "tp-" + tag, personal, cust, "Booking Confirmed [p {0}]".format(tag),
                         "Confirmed for next week.", start + 5000)
@@ -563,15 +565,18 @@ def test_case_m_only_the_business_sender_is_imported():
                   "Thanks, see you then.\n\nOn Mon, 1 Jan 2026 at 9:00, Y <{0}> wrote:\n> Confirmed your booking".format(COMPANY),
                   start + 7000)
     # Display name pretends to be the business address, the real address is the personal one.
-    disguised = gmsg("d-" + tag, "td-" + tag, "{0} <{1}>".format(COMPANY, ACCOUNT), cust, "Confirmed",
+    disguised = gmsg("d-" + tag, "td-" + tag, "{0} <{1}>".format(COMPANY, PERSONAL), cust, "Confirmed",
                      "Confirmed.", start + 8000)
     disguised["labelIds"] = ["SENT"]
-    for m in (personal_msg, received, quoted, disguised):
+    au = gmsg("a-" + tag, "ta-" + tag, "Japanese Removals <{0}>".format(OTHER_DOMAIN), cust, "Confirmed",
+              "Confirmed.", start + 9000)
+    au["labelIds"] = ["SENT"]
+    for m in (personal_msg, received, quoted, disguised, au):
         store[m["id"]] = m
     first = _poll(store)
     assert first["ok"] and first["created"] == 1, first
     assert company_gmail.is_from_sender(store["m4-" + tag])
-    for mid in ("p-" + tag, "d-" + tag, "r-" + tag):
+    for mid in ("p-" + tag, "d-" + tag, "r-" + tag, "a-" + tag):
         assert not company_gmail.is_from_sender(store[mid]), mid
         assert _booking_for_message(mid) is None, "never imported or recorded: " + mid
     q = _booking_for_message("q-" + tag)
