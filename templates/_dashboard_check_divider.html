@@ -1,0 +1,11 @@
+{# Dashboard Jobs: CHECK TO CONFIRM section divider — the whole bar is the open / close button.
+   Collapsed by default; state in localStorage "jr.dashboard.jobsCheckToConfirm.open" (separate
+   from the email panel above, "jr.dashboard.checkToConfirm.open"). Script after the table. #}
+<tr class="dashboard-section-divider-row dashboard-check-divider-row">
+  <td colspan="10">
+    <button type="button" class="dashboard-section-divider dashboard-check-toggle" data-dash-check-toggle
+            aria-expanded="false" aria-controls="dashboard-jobs-table">
+      <span class="dashboard-section-divider-label">CHECK TO CONFIRM<span class="dashboard-section-divider-meta" data-dash-check-count>{{ check_jobs_count }} booking{% if check_jobs_count != 1 %}s{% endif %} to confirm</span><span class="dashboard-check-arrow" aria-hidden="true">▼</span></span>
+    </button>
+  </td>
+</tr>

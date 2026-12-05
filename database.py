@@ -2299,9 +2299,11 @@ def _dashboard_move_date_iso(row: sqlite3.Row) -> str:
 
 
 def _dashboard_section_group(row: sqlite3.Row, today_iso: str) -> int:
-    """0 = TODAY & UPCOMING, 1 = past REGULAR UNPAID, 2 = past WG unpaid, 3 = PAID."""
+    """-1 = CHECK TO CONFIRM, 0 = TODAY & UPCOMING, 1 = past REGULAR UNPAID, 2 = past WG unpaid, 3 = PAID."""
     if _dashboard_payment_is_paid(row):
         return 3
+    if str(row["status"] or "").strip() == job_status.CHECK_TO_CONFIRM:
+        return -1
     boundary = (today_iso or "")[:10]
     if boundary and _dashboard_move_date_iso(row) >= boundary:
         return 0
@@ -2333,11 +2335,14 @@ def _dashboard_sort_key(row: sqlite3.Row, today_iso: str) -> tuple:
         minutes = booking_times.job_start_minutes(dict(row))
         no_start = 1 if minutes >= 24 * 60 else 0
         return (group, no_date, day, no_start, -minutes, -int(row["id"]))
+    # CHECK TO CONFIRM and TODAY & UPCOMING: earliest job first — move date, then true start
+    # time (no / TBC start last within its day), then id (2026-12-05; was status priority first).
+    move_date = _dashboard_move_date_iso(row)
     return (
         group,
-        job_status.sort_priority(row["status"]),
-        row["move_date"] or "",
-        row["start_time"] or "",
+        0 if move_date else 1,
+        move_date,
+        booking_times.job_start_minutes(dict(row)),
         int(row["id"]),
     )
 

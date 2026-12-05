@@ -80,6 +80,14 @@ def format_display_date(date_string: Any) -> Dict[str, str]:
     }
 
 
+def format_date_line(date_string: Any) -> str:
+    """One-line date for text: "Sat 12 Dec 2026" (never the parts dict of format_display_date)."""
+    if _parse_iso_date(date_string) is None:
+        return str(date_string or "").strip() or "—"
+    parts = format_display_date(date_string)
+    return "{0} {1}".format(parts["weekday"], parts["day_month"])
+
+
 def get_weekday_class(date_string: Any) -> str:
     """
     CSS class for colour coding: weekday (navy), saturday (blue), sunday (red).

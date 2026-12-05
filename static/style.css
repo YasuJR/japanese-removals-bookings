@@ -1234,6 +1234,52 @@ label > .field-label-stack {
   background: #f3f5f9;
 }
 
+/* CHECK TO CONFIRM (2026-12-05) — unconfirmed bookings from email, apart from TODAY & UPCOMING.
+   The divider bar is a button (whole bar opens / closes); rows hide while collapsed. */
+.dashboard-check-toggle {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.dashboard-check-toggle::before {
+  background: #c2410c;
+}
+.dashboard-check-divider-row .dashboard-section-divider-label {
+  color: #c2410c;
+}
+.dashboard-check-toggle:focus-visible {
+  outline: 2px solid #e8590c;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.dashboard-check-arrow {
+  display: inline-block;
+  margin-left: 0.6rem;
+  color: #c2410c;
+  transition: transform 0.15s ease;
+}
+.dashboard-check-toggle[aria-expanded="true"] .dashboard-check-arrow {
+  transform: rotate(180deg);
+}
+.dash-check-collapsed tr.dashboard-check-row {
+  display: none;
+}
+.sheet tbody tr.dashboard-check-row {
+  background: #fff7ed;
+}
+@media (max-width: 767px) {
+  .dashboard-check-divider-row .dashboard-section-divider-label {
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 .nowrap {
   white-space: nowrap;
 }
@@ -4460,6 +4506,71 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+/* Collapsible header (2026-12-05): the whole header is one button, arrow on the right */
+.check-confirm-heading {
+  margin: 0;
+  font-size: 1rem;
+}
+.check-confirm-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0.15rem 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.check-confirm-toggle:focus-visible {
+  outline: 2px solid #e8590c;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.check-confirm-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+}
+.check-confirm-updates {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: #6b4a2f;
+}
+.check-confirm-updates::before {
+  content: "· ";
+}
+.check-confirm-updates-open {
+  font-weight: 700;
+  color: #c2410c;
+}
+.check-confirm-arrow {
+  flex: 0 0 auto;
+  font-size: 0.9rem;
+  color: #c2410c;
+  transition: transform 0.15s ease;
+}
+.check-confirm-panel:not(.is-collapsed) .check-confirm-arrow {
+  transform: rotate(180deg);
+}
+.check-confirm-body[hidden] {
+  display: none;
+}
+.check-confirm-settings-line {
+  margin: 0.4rem 0 0;
+  text-align: right;
+}
+.check-confirm-panel.is-collapsed .check-review-block {
+  margin-bottom: 0;
 }
 .check-confirm-head h3 {
   display: flex;

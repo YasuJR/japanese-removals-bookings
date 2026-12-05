@@ -1,17 +1,27 @@
 {# Dashboard: bookings created from sent "Confirmed" emails (integrations/company_gmail.py). #}
-<section class="check-confirm-panel{% if gmail_check.count %} check-confirm-panel-active{% endif %}" id="check-to-confirm">
-  <div class="check-confirm-head">
-    <h3>
-      <span class="status-badge status-check-to-confirm">Check to Confirm</span>
-      <span class="check-confirm-count">{{ gmail_check.count }}</span>
-      <span class="check-confirm-count-label">booking{% if gmail_check.count != 1 %}s{% endif %} from email</span>
-    </h3>
-    <a class="check-confirm-settings" href="{{ url_for('company_gmail_settings') }}">Company Gmail</a>
-  </div>
+{# Collapsible like Monthly Profit Summary: closed by default, the header (counts always visible) toggles it,
+   open / closed is kept in localStorage "jr.dashboard.checkToConfirm.open" (script at the end). #}
+{% set review_count = gmail_check.review_count if gmail_check.review_count is defined else (gmail_check.reviews|length) %}
+<section class="check-confirm-panel is-collapsed{% if gmail_check.count %} check-confirm-panel-active{% endif %}" id="check-to-confirm" data-check-confirm>
+  <h3 class="check-confirm-heading">
+    <button type="button" class="check-confirm-toggle" data-check-confirm-toggle aria-expanded="false" aria-controls="check-confirm-body">
+      <span class="check-confirm-title">
+        <span class="status-badge status-check-to-confirm">Check to Confirm</span>
+        <span class="check-confirm-count" data-check-confirm-count>{{ gmail_check.count }}</span>
+        <span class="check-confirm-count-label">booking{% if gmail_check.count != 1 %}s{% endif %} from email</span>
+        <span class="check-confirm-updates{% if review_count %} check-confirm-updates-open{% endif %}" data-check-confirm-updates>{{ review_count }} email update{% if review_count != 1 %}s{% endif %} to check</span>
+      </span>
+      <span class="check-confirm-arrow" aria-hidden="true">▼</span>
+      <span class="sr-only check-confirm-state">Show</span>
+    </button>
+  </h3>
 
   {% if gmail_check.warning %}
   <p class="check-review-block">⚠ {{ gmail_check.warning }} <a href="{{ url_for('company_gmail_settings') }}">Company Gmail</a></p>
   {% endif %}
+
+  <div class="check-confirm-body" id="check-confirm-body" hidden>
+  <p class="check-confirm-settings-line"><a class="check-confirm-settings" href="{{ url_for('company_gmail_settings') }}">Company Gmail</a></p>
 
   {% if gmail_check.pending %}
   <ul class="check-confirm-list">
@@ -20,7 +30,7 @@
     <li class="check-confirm-item">
       <a class="check-confirm-main" href="{{ url_for('edit_booking', booking_id=b.id) }}">
         <strong>{{ b.customer_name or 'Name missing' }}</strong>
-        <span>{{ b.move_date|format_display_date if b.move_date else 'Date missing' }}{% if b.start_time %} · {{ b.start_time|format_hm_12h }}{% endif %}</span>
+        <span>{{ b.move_date|format_date_line if b.move_date else 'Date missing' }}{% if b.start_time %} · {{ b.start_time|format_hm_12h }}{% endif %}</span>
         {% if item.summary %}<span class="check-confirm-summary">{{ item.summary }}</span>{% endif %}
       </a>
       <span class="check-confirm-flags">
@@ -60,4 +70,31 @@
     {% endfor %}
   </ul>
   {% endif %}
+  </div>
 </section>
+<script>
+(function () {
+  /* Check to Confirm: collapsed by default; open/closed is remembered in this browser.
+     The counts in the header are always shown; following a #check-to-confirm link (Checked) opens it. */
+  var KEY = "jr.dashboard.checkToConfirm.open";
+  var panel = document.querySelector("[data-check-confirm]");
+  if (!panel) return;
+  var body = document.getElementById("check-confirm-body");
+  var button = panel.querySelector("[data-check-confirm-toggle]");
+  var state = panel.querySelector(".check-confirm-state");
+  function apply(open) {
+    body.hidden = !open;
+    panel.classList.toggle("is-collapsed", !open);
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    if (state) state.textContent = open ? "Hide" : "Show";
+  }
+  var saved = null;
+  try { saved = window.localStorage.getItem(KEY); } catch (e) {}
+  apply(saved === "1" || window.location.hash === "#check-to-confirm");
+  button.addEventListener("click", function () {
+    var open = body.hidden;
+    apply(open);
+    try { window.localStorage.setItem(KEY, open ? "1" : "0"); } catch (e) {}
+  });
+})();
+</script>

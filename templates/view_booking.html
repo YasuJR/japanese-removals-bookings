@@ -5,7 +5,7 @@
 <section class="panel booking-details-page">
   <header class="booking-details-head">
     <h2>Booking #{{ booking.id }}</h2>
-    <p class="hint">{{ booking.customer_name }} · {{ booking.move_date|format_display_date }}</p>
+    <p class="hint">{{ booking.customer_name }} · {{ booking.move_date|format_date_line }}</p>
     <div class="booking-card-badges">
       {% with status=booking|booking_job_status %}
       {% include '_status_badge.html' %}

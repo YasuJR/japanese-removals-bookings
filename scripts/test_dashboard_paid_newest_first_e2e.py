@@ -61,11 +61,13 @@ def _order(ids):
 
 
 def _old_key(row, today_iso):
-    """The order before 2026-11-30, for the sections that must not change."""
+    """The order of the sections other than PAID: unpaid oldest first; TODAY & UPCOMING (and
+    CHECK TO CONFIRM) by date then true start time since 2026-12-05 (was status priority first)."""
     group = db._dashboard_section_group(row, today_iso)
+    move_date = db._dashboard_move_date_iso(row)
     if group in (1, 2):
-        return (group, 0, db._dashboard_move_date_iso(row), booking_times.job_start_minutes(dict(row)), int(row["id"]))
-    return (group, job_status.sort_priority(row["status"]), row["move_date"] or "", row["start_time"] or "", int(row["id"]))
+        return (group, 0, move_date, booking_times.job_start_minutes(dict(row)), int(row["id"]))
+    return (group, 0 if move_date else 1, move_date, booking_times.job_start_minutes(dict(row)), int(row["id"]))
 
 
 def test_paid_newest_date_first_then_latest_start():

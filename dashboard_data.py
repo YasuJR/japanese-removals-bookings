@@ -12,6 +12,7 @@ import wg_jobs
 DASHBOARD_JOBS_INITIAL = 40
 DASHBOARD_JOBS_PAGE_SIZE = 40
 UPCOMING_DIVIDER_LABEL = "TODAY & UPCOMING"
+CHECK_TO_CONFIRM_DIVIDER_LABEL = "CHECK TO CONFIRM"
 PAYMENT_UNPAID_DIVIDER_LABEL = "REGULAR UNPAID"
 PAYMENT_WG_DIVIDER_LABEL = wg_jobs.WG_SECTION_LABEL
 PAYMENT_PAID_DIVIDER_LABEL = "PAID"
@@ -44,6 +45,7 @@ def job_move_date_iso(job: Any) -> str:
     return str(raw).strip()[:10]
 
 
+SECTION_CHECK_TO_CONFIRM = -1
 SECTION_TODAY_UPCOMING = 0
 SECTION_UNPAID = 1
 SECTION_WG_UNPAID = 2
@@ -63,10 +65,27 @@ def is_dashboard_paid(job: Any) -> bool:
     return invoice.normalize_payment_status(raw) == invoice.PAYMENT_STATUS_PAID
 
 
+def _is_check_to_confirm(job: Any) -> bool:
+    import job_status
+
+    raw = None
+    if hasattr(job, "keys"):
+        try:
+            raw = job["status"]
+        except (KeyError, TypeError):
+            raw = None
+    elif isinstance(job, dict):
+        raw = job.get("status")
+    return str(raw or "").strip() == job_status.CHECK_TO_CONFIRM
+
+
 def dashboard_section_group(job: Any, today_iso: str) -> int:
     """
     Independent Dashboard groups (each job belongs to exactly one):
 
+   -1. CHECK TO CONFIRM — status Check to Confirm (from a sent "Confirmed" email, not yet
+       confirmed by the office), not Paid, any date; collapsible, first. Confirm Booking →
+       status Confirmed → the job moves to TODAY & UPCOMING (or REGULAR UNPAID if past).
     0. TODAY & UPCOMING — not Paid, job date today or later
     1. REGULAR UNPAID — not Paid, job date yesterday or earlier (Unpaid / Part Paid / Overdue)
     2. WG OUTDOOR LIFE — same as 1 but a WG contract job (paid in batches, never hidden by age)
@@ -76,6 +95,8 @@ def dashboard_section_group(job: Any, today_iso: str) -> int:
     """
     if is_dashboard_paid(job):
         return SECTION_PAID
+    if _is_check_to_confirm(job):
+        return SECTION_CHECK_TO_CONFIRM
     boundary = (today_iso or "")[:10]
     if boundary and job_move_date_iso(job) >= boundary:
         return SECTION_TODAY_UPCOMING
@@ -113,6 +134,8 @@ def dashboard_section_layout(jobs: List[Any], today_iso: str) -> Dict[str, Optio
     wg_last is the last visible WG row, so the template can close the WG block.
     """
     layout: Dict[str, Optional[int]] = {
+        "check": None,
+        "check_last": None,
         "upcoming": None,
         "unpaid": None,
         "wg": None,
@@ -120,6 +143,7 @@ def dashboard_section_layout(jobs: List[Any], today_iso: str) -> Dict[str, Optio
         "paid": None,
     }
     keys = {
+        SECTION_CHECK_TO_CONFIRM: "check",
         SECTION_TODAY_UPCOMING: "upcoming",
         SECTION_UNPAID: "unpaid",
         SECTION_WG_UNPAID: "wg",
@@ -132,7 +156,14 @@ def dashboard_section_layout(jobs: List[Any], today_iso: str) -> Dict[str, Optio
             layout[key] = index
         if group == SECTION_WG_UNPAID:
             layout["wg_last"] = index
+        if group == SECTION_CHECK_TO_CONFIRM:
+            layout["check_last"] = index
     return layout
+
+
+def dashboard_check_to_confirm_count(jobs: List[Any], today_iso: str) -> int:
+    """Check to Confirm jobs in the whole filtered list (shown while the section is collapsed)."""
+    return sum(1 for job in jobs if dashboard_section_group(job, today_iso) == SECTION_CHECK_TO_CONFIRM)
 
 
 def dashboard_unpaid_summaries(jobs: List[Any], today_iso: str) -> Dict[str, Dict[str, Any]]:

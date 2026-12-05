@@ -140,7 +140,7 @@ def test_section_group_rules():
         ],
         today,
     )
-    assert layout == {"upcoming": 0, "unpaid": 1, "wg": 2, "wg_last": 3, "paid": 4}, layout
+    assert layout == {"check": None, "check_last": None, "upcoming": 0, "unpaid": 1, "wg": 2, "wg_last": 3, "paid": 4}, layout
     return True
 
 
@@ -261,6 +261,8 @@ def test_regular_header_shows_zero_when_only_wg_is_unpaid():
         html = render_template_string(
             snippet,
             jobs=jobs,
+            check_divider_index=None,
+            check_last_index=None,
             upcoming_divider_index=None,
             payment_unpaid_index=None,
             payment_wg_index=0,

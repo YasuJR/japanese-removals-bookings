@@ -697,7 +697,8 @@ def dashboard_items() -> Dict[str, Any]:
             "booking": dict(booking) if booking else None,
             "gmail_url": thread_url(row.get("thread_id") or ""),
         })
-    return {"pending": pending, "reviews": reviews, "count": len(pending), "warning": health_warning()}
+    return {"pending": pending, "reviews": reviews, "count": len(pending), "review_count": len(reviews),
+            "warning": health_warning()}
 
 
 # --- background thread ------------------------------------------------------------------

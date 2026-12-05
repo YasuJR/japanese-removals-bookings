@@ -97,6 +97,7 @@ from integrations import website_quote, sms_inbound
 from dashboard_data import (
     build_dashboard,
     dashboard_jobs,
+    dashboard_check_to_confirm_count,
     dashboard_section_layout,
     dashboard_unpaid_summaries,
     paginate_dashboard_jobs,
@@ -106,7 +107,7 @@ from dashboard_data import (
 from daily_jobs_data import build_daily_jobs
 from weekly_schedule_data import build_weekly_schedule
 import calendar_data
-from display_dates import format_display_date, get_weekday_class
+from display_dates import format_date_line, format_display_date, get_weekday_class
 import automation
 import invoice
 import invoice_numbering
@@ -149,6 +150,7 @@ app.jinja_env.filters["sms_href"] = sms_href
 app.jinja_env.filters["mailto_href"] = mailto_href
 app.jinja_env.filters["format_hm_12h"] = format_time_12h
 app.jinja_env.filters["format_display_date"] = format_display_date
+app.jinja_env.filters["format_date_line"] = format_date_line
 app.jinja_env.filters["weekday_class"] = get_weekday_class
 app.jinja_env.filters["format_aud"] = invoice.format_aud
 app.jinja_env.globals["job_cost_form_values"] = booking_profit.job_cost_form_values
@@ -1704,6 +1706,9 @@ def dashboard():
         gmail_check=company_gmail.dashboard_items(),
         today=dash["today"],
         jobs=enriched_jobs,
+        check_divider_index=section_layout["check"],
+        check_last_index=section_layout["check_last"],
+        check_jobs_count=dashboard_check_to_confirm_count(jobs, dash["today"]),
         upcoming_divider_index=section_layout["upcoming"],
         payment_unpaid_index=section_layout["unpaid"],
         payment_wg_index=section_layout["wg"],

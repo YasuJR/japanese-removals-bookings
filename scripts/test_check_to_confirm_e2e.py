@@ -396,7 +396,7 @@ def test_case_d_hidden_from_staff_visible_to_owner():
         # dashboard: counter, list, Gmail link
         dash = client.get("/dashboard").get_data(as_text=True)
         assert 'id="check-to-confirm"' in dash and name in dash and tid in dash
-        assert re.search(r'class="check-confirm-count">\s*\d+', dash)
+        assert re.search(r'class="check-confirm-count"[^>]*>\s*\d+', dash)
         assert "status-check-to-confirm" in dash
         # dashboard quick status cannot confirm it
         resp = client.post("/bookings/{0}/status".format(booking_id), json={"status": "Confirmed"})
@@ -729,6 +729,76 @@ def test_case_l_preview_import_and_health():
     return True
 
 
+def _dash_counts(dash):
+    head = dash.split('id="check-to-confirm"', 1)[1].split("</h3>", 1)[0]
+    pending = int(re.search(r"data-check-confirm-count>\s*(\d+)", head).group(1))
+    updates = int(re.search(r"data-check-confirm-updates>\s*(\d+) email update", head).group(1))
+    return head, pending, updates
+
+
+def test_case_n_dashboard_collapsible_and_readable_dates():
+    """Dashboard Check to Confirm: collapsed by default, counts (bookings + email updates) in the
+    header, header button + arrow toggles, state kept in localStorage, counts follow new emails,
+    Review / Gmail / Checked unchanged inside the body; dates read "Sat 12 Dec 2026 · 4:00 PM"."""
+    from datetime import date as _date
+    from display_dates import format_date_line
+
+    client = _client()
+    dash = client.get("/dashboard").get_data(as_text=True)
+    head, pending0, updates0 = _dash_counts(dash)
+    assert pending0 == len(db.list_check_to_confirm_bookings()) and updates0 == len(db.list_open_gmail_reviews())
+    # a new "Confirmed" email → one more booking in the header count
+    booking_id, tag, day, tid = _make_check_booking(start_time="16:00")
+    dash = client.get("/dashboard").get_data(as_text=True)
+    head, pending1, updates1 = _dash_counts(dash)
+    assert pending1 == pending0 + 1 and updates1 == updates0, (pending0, pending1)
+    section = dash.split('id="check-to-confirm"', 1)[1].split("</section>", 1)[0]
+    panel_tag = dash.split('id="check-to-confirm"', 1)[0].rsplit("<section", 1)[1]
+    assert "is-collapsed" in panel_tag, "closed by default"
+    assert 'aria-expanded="false"' in head and 'aria-controls="check-confirm-body"' in head and "check-confirm-arrow" in head
+    assert "booking" in head and "from email" in head and "email update" in head
+    body = section.split('id="check-confirm-body" hidden>', 1)[1]
+    assert "Check " + tag in body and "Check " + tag not in head, "list inside the collapsible body"
+    assert "#check-to-confirm\">Review<" in body.replace("</a>", "<") or ">Review</a>" in body
+    assert "jr.dashboard.checkToConfirm.open" in dash and "localStorage" in dash
+    # readable date + time, never the dict
+    d = _date.fromisoformat(day)
+    expected = "{0} {1} {2} {3} · 4:00 PM".format(d.strftime("%a"), d.day, d.strftime("%b"), d.year)
+    assert expected in body, (expected, body[:600])
+    for raw in ("'weekday'", "&#39;weekday&#39;", "day_month"):
+        assert raw not in dash, raw
+    assert format_date_line("2026-12-12") == "Sat 12 Dec 2026" and format_date_line("") == "—"
+    page = client.get("/bookings/{0}".format(booking_id)).get_data(as_text=True)
+    assert format_date_line(day) in page and "day_month" not in page and "&#39;weekday&#39;" not in page
+    # an email update → header count +1, listed in the same body with Gmail + Checked
+    _spy()
+    start = _start_checking()
+    customer = dict(db.get_booking(booking_id))["email"]
+    other = db.create_booking("Amend " + tag, "", "ctc-n-{0}@example.com".format(tag), "1 A St", "2 B St", day, 2, "",
+                              hourly_rate=180, status="Confirmed")
+    msg = gmsg("n-" + tag, "t-n-" + tag, "Y <{0}>".format(COMPANY), "ctc-n-{0}@example.com".format(tag), "Re: change",
+               "Sure confirmed your rescheduling for 2pm. [case n-{0}]".format(tag), start + 5000)
+    ANSWERS["[case n-{0}]".format(tag)] = _answer(kind="amendment", email="ctc-n-{0}@example.com".format(tag),
+                                                  move_date=day, start_time="14:00", summary="moved to 2pm")
+    assert _poll({msg["id"]: msg})["linked"] == 1
+    dash = client.get("/dashboard").get_data(as_text=True)
+    head, pending2, updates2 = _dash_counts(dash)
+    assert pending2 == pending1 and updates2 == updates0 + 1, (updates0, updates2)
+    body = dash.split('id="check-confirm-body" hidden>', 1)[1].split("</section>", 1)[0]
+    assert "Email updates to check" in body and "Amend " + tag in body and ">Checked</button>" in body
+    rec = _booking_for_message("n-" + tag)
+    resp = client.post("/gmail-reviews/{0}/done".format(rec["id"]), data={"next": "/dashboard#check-to-confirm"})
+    assert resp.status_code in (302, 303)
+    _h, pending3, updates3 = _dash_counts(client.get("/dashboard").get_data(as_text=True))
+    assert updates3 == updates0 and pending3 == pending1
+    assert customer and dict(db.get_booking(booking_id))["status"] == job_status.CHECK_TO_CONFIRM
+    db.delete_booking(other)
+    db.delete_booking(booking_id)
+    _h, pending4, _u = _dash_counts(client.get("/dashboard").get_data(as_text=True))
+    assert pending4 == pending0
+    return True
+
+
 def main():
     tests = [
         test_case_a_creates_check_to_confirm,
@@ -744,6 +814,7 @@ def main():
         test_case_k_public_pages_and_delete_clears_email_details,
         test_case_l_preview_import_and_health,
         test_case_m_only_the_business_sender_is_imported,
+        test_case_n_dashboard_collapsible_and_readable_dates,
     ]
     passed = 0
     try:
