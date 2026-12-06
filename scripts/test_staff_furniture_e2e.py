@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """E2E — customer furniture lists shown (read only) on Staff Portal job cards.
 
-  A  list submitted → card summary (count, Beds/Sofas/Fridges/TVs) + View Furniture List panel
-  B  no list / empty list → "Furniture List: Not submitted", no error
+  A  list submitted → compact card: total items + ~m³ + View Furniture PDF only (2026-12-06: no
+     Beds/Sofas/… chips, no View Furniture List, no Download PDF); panel route still serves the lines
+  B  no list / empty list → no Furniture block at all, no error
   C  50+ items → card stays short (no item lines), panel lists everything
   D  list updated after first submission → latest version, changed lines yellow
   E  Individual Staff (Today / Weekly / Calendar) → their job's furniture
   F  All Staff (Today / Weekly) → that booking's furniture
-  G  iPhone layout → see scratchpad Playwright check (card/panel markup asserted here)
+  G  iPhone layout → see scratchpad Playwright check (compact card markup asserted here)
   H  Furniture PDF link opens (inline PDF, rendered only when tapped)
 Plus: large items, furniture note separate from job note, read only, one query for all cards.
 """
@@ -93,7 +94,7 @@ def _name(booking_id):
 def _panel(card_html):
     import re
 
-    url = re.search(r'data-panel-url="([^"]+)"', card_html).group(1)
+    url = re.search(r'href="([^"]+)/list\.pdf"', card_html).group(1) + "/panel"
     res = app.test_client().get(url.replace("&amp;", "&"))
     assert res.status_code == 200 and "no-store" in res.headers.get("Cache-Control", "")
     return res.get_data(as_text=True)
@@ -105,11 +106,11 @@ def test_case_a_summary_and_detail():
     _submit(b, _content())
     html = app.test_client().get("/staff?staff_id={0}&range=today".format(crew_id)).get_data(as_text=True)
     card = _card(html, _name(b))
-    assert "Furniture" in card and "29 items" in card, card
-    for chip in ("Beds: <strong>3</strong>", "Mattresses: <strong>1</strong>", "Sofas: <strong>2</strong>",
-                 "Fridges: <strong>1</strong>", "TVs: <strong>2</strong>"):
-        assert chip in card, chip
-    assert "View Furniture List" in card and "Has furniture note" in card
+    assert "Furniture" in card and "29 items" in card and " m³</span>" in card, card
+    for gone in ("Beds:", "Mattresses:", "Sofas:", "Fridges:", "TVs:", "Boxes:", "staff-furniture-cats",
+                 "View Furniture List", "Download PDF", "Has furniture note", "<details", "<li"):
+        assert gone not in card, gone
+    assert card.count("<a ") == 1 and "View Furniture PDF" in card
     assert "Queen bed + mattress" not in card, "item lines are loaded on tap, not in the card"
     panel = _panel(card)
     for line in ("Queen bed + mattress", "× 1", "Dining chair", "× 6", "Pot plant (small)", "× 8", "Aquarium"):
@@ -138,8 +139,8 @@ def test_case_b_not_submitted():
     assert res.status_code == 200
     html = res.get_data(as_text=True)
     for b in (none, empty):
-        card = _card(html, _name(b))
-        assert "Furniture List:</span> Not submitted" in card and "View Furniture List" not in card
+        assert _name(b) in html
+    assert "staff-furniture" not in html and "Not submitted" not in html, "no Furniture block without a list"
     return True
 
 
@@ -158,7 +159,7 @@ def test_case_c_fifty_plus_items():
     assert total >= 50
     html = app.test_client().get("/staff?staff_id={0}&range=week".format(crew_id)).get_data(as_text=True)
     card = _card(html, _name(b))
-    assert "{0} items".format(total) in card and card.count("<li>") <= len(furniture_lists.CARD_CATEGORIES)
+    assert "{0} items".format(total) in card and "<li" not in card
     panel = _panel(card)
     assert panel.count("staff-furniture-qty") >= 80
     return True
@@ -177,8 +178,8 @@ def test_case_d_updated_list_shows_latest_and_yellow():
     _submit(b, second)
     html = app.test_client().get("/staff?staff_id={0}&range=today".format(crew_id)).get_data(as_text=True)
     card = _card(html, _name(b))
-    assert "Furniture List Updated" in card and "Washers / dryers: <strong>1</strong>" in card
-    assert "Queen bed + mattress: 1 → 2 (+1)" in card, "what changed since the previous list"
+    latest = catalog.summarize(furniture_lists.get_for_booking(b)["content"])["item_count"]
+    assert "{0} items".format(latest) in card and "Washers" not in card and "1 → 2" not in card, "compact: totals only"
     panel = _panel(card)
     assert "Large pot plants" in panel and "Bed needs dismantling" not in panel, "latest notes only"
     assert 'class="staff-furniture-hl"' in panel and "was × 1" in panel and "added" in panel
@@ -205,7 +206,7 @@ def test_case_e_individual_staff_views():
     for url in urls:
         html = client.get(url.format(crew_id)).get_data(as_text=True)
         assert _name(mine) in html and _name(theirs) not in html, url
-        assert "View Furniture List" in _card(html, _name(mine)), url
+        assert "View Furniture PDF" in _card(html, _name(mine)), url
     return True
 
 
@@ -217,7 +218,7 @@ def test_case_f_all_staff_views():
     for url in ("/staff?staff_id=all&range=today", "/staff?staff_id=all&range=week"):
         html = client.get(url).get_data(as_text=True)
         card = _card(html, _name(b))
-        assert "29 items" in card and "View Furniture List" in card, url
+        assert "29 items" in card and "View Furniture PDF" in card and "View Furniture List" not in card, url
         assert "Queen bed + mattress" in _panel(card)
     # Office weekly schedule (same partial) is unchanged: no furniture block.
     office = app.test_client()
@@ -236,11 +237,12 @@ def test_case_g_mobile_markup():
     b = _booking(crew)
     _submit(b, _content())
     html = app.test_client().get("/staff?staff_id={0}&range=today".format(crew_id)).get_data(as_text=True)
-    assert "staff_furniture.js" in html and 'name="viewport"' in html
+    assert "staff_furniture.js" not in html and 'name="viewport"' in html
     card = _card(html, _name(b))
-    assert '<details class="staff-furniture-details"' in card and "staff-job-btn staff-furniture-toggle" in card
+    assert 'class="staff-furniture-pdf"' in card and "<details" not in card and "staff-job-btn" not in card
     css = (ROOT / "static" / "staff_portal.css").read_text()
     assert ".staff-furniture-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }" in css
+    assert "min-height: 36px; padding: 0.25rem 0.75rem;" in css and "flex-wrap: wrap;" in css
     return True
 
 
@@ -256,6 +258,9 @@ def test_case_h_pdf_opens():
     assert res.status_code == 200 and res.data[:4] == b"%PDF"
     assert res.headers["Content-Type"] == "application/pdf"
     assert res.headers["Content-Disposition"].startswith("inline;") and row["public_id"] in res.headers["Content-Disposition"]
+    # PDF generation itself is unchanged (download variant still served, just no button on the card).
+    res = app.test_client().get("/staff/furniture/{0}/list.pdf?download=1".format(token))
+    assert res.status_code == 200 and res.data[:4] == b"%PDF"
     return True
 
 
