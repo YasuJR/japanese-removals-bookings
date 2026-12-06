@@ -134,6 +134,10 @@ span.brand-mark {
   display: none;
 }
 
+.mobile-top-actions {
+  display: none;
+}
+
 .main-nav-desktop .nav-new {
   background: rgba(188, 0, 45, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -4820,3 +4824,41 @@ button:disabled {
 .lead-report-total strong { font-size: 1.6rem; color: var(--navy); }
 .lead-report-pages { margin: 0.2rem 0 1rem; padding-left: 1.1rem; }
 .booking-lead-source { margin: 0.6rem 0; }
+
+
+/* Moving Tips question box (admin only) */
+.tips-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.75rem 0 1rem; }
+.tips-tab { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 44px; padding: 0.4rem 0.9rem; border: 1px solid var(--border, #d8dee8); border-radius: 999px; text-decoration: none; color: inherit; font-weight: 600; background: #fff; }
+.tips-tab.active { background: var(--navy, #1b2a4a); border-color: var(--navy, #1b2a4a); color: #fff; }
+.tips-tab-count { font-size: 0.8rem; opacity: 0.8; }
+.tips-empty { padding: 1.5rem 0; }
+.tips-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; }
+.tip-card { border: 1px solid var(--border, #d8dee8); border-radius: 14px; padding: 1rem; background: #fff; }
+.tip-card.tip-hold { background: #fafafa; }
+.tip-meta { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; font-size: 0.85rem; margin-bottom: 0.5rem; }
+.tip-id { font-weight: 700; }
+.tip-status { padding: 0.15rem 0.6rem; border-radius: 999px; font-weight: 700; font-size: 0.78rem; }
+.tip-status-review { background: #fff4d6; color: #7a5200; }
+.tip-status-hold { background: #eceff3; color: #45505f; }
+.tip-status-published { background: #e3f4e8; color: #1d6b38; }
+.tip-words { color: #5b6676; }
+.tip-label { display: block; font-weight: 700; font-size: 0.85rem; margin: 0.75rem 0 0.3rem; }
+.tip-question, .tip-answer { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; line-height: 1.5; padding: 0.6rem 0.7rem; border: 1px solid var(--border, #c9d1dc); border-radius: 10px; }
+.tip-question { font-weight: 700; resize: vertical; overflow: hidden; }
+.tip-answer { resize: vertical; min-height: 7rem; }
+.tip-format-hint { margin: 0.25rem 0 0; font-size: 0.78rem; }
+.tip-block { margin-top: 0.75rem; }
+.tip-block p { margin: 0; }
+.tip-summary { line-height: 1.6; }
+.tip-check { background: #fff7e0; border: 1px dashed #e3b341; border-radius: 10px; padding: 0.6rem 0.75rem; }
+.tip-check .tip-label { margin-top: 0; }
+.tip-sources { margin: 0; padding-left: 1.1rem; font-size: 0.88rem; }
+.tip-sources li { margin: 0.3rem 0; overflow-wrap: anywhere; }
+.tip-source-type { display: inline-block; font-size: 0.72rem; font-weight: 700; color: #5b6676; margin-right: 0.3rem; }
+.tip-source-date, .tip-source-note { display: block; font-size: 0.78rem; color: #5b6676; }
+.tip-review { margin-top: 0.6rem; font-size: 0.85rem; }
+.tip-url { overflow-wrap: anywhere; font-size: 0.9rem; }
+.tip-alert { background: #fff7e0; border-radius: 8px; padding: 0.5rem 0.7rem; font-size: 0.88rem; }
+.tip-alert-error { background: #fde8e8; color: #8a1c1c; }
+.tip-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+.tip-actions button { min-height: 44px; flex: 1 1 8rem; }

@@ -62,6 +62,7 @@ Auth key: **P** public · **L** `login_required` (office) · **A** `admin_requir
 
 | Area | Routes |
 |---|---|
+| Moving Tips | `/moving-tips` O · `/moving-tips/<id>` POST O · `/moving-tips/import` POST O (§7f) |
 | Public / health | `/health` P · `/quote` GET/POST P (website quote form, rate limited) · `/furniture`, `/furniture/start` P · `/furniture/<token>[/save|/photos|/photos/<id>[/delete]]` P (secret token, see §7b) · `/review/go/<token>`, `/review/done/<token>` P · `/pay/<token>`, `/pay/<token>/success`, `/pay/<token>/cancel` P |
 | Office auth | `/login`, `/logout` |
 | Settings (L) | `/settings`, `/settings/review`, `/settings/company`, `/settings/crew` (**A**), `/settings/trucks`, `/settings/sms`, `/settings/bank-transfers`, `/settings/xero`, `/settings/stripe`, `/settings/gmail` |
@@ -372,6 +373,16 @@ Actual and Extra Pay come from the per-crew `effective_row`. Break and call-out 
 - **Office test quotes:** open the site with `?utm_campaign=jr-internal-test` → `website_leads.is_test = 1`: linked like any lead but left out of every count (listed separately on the report). Confirmed rows of deleted bookings are not counted either.
 - Tests: `scripts/test_website_leads_e2e.py` (SQLite + Postgres); website `tests/php/attribution-test.php` (hashes equal the app's).
 
+## 7f. Moving Tips 質問箱 (2026-12-06, `moving_tips.py`)
+
+- **What:** admin-only page `/moving-tips` (O, `no-store`, `noindex`) for short English Q&A articles about moving in Perth. Top menu "Moving Tips" (desktop), a header pill on phones next to Furniture Lists, and in More — admins only. Opens on **確認待ち** (tabs 保留 / 公開済み / すべて). Each card: English question + answer (editable), 日本語の要約, ヤスに確認したいこと, 出典 (type, link, 取得日), reviewer note, buttons 下書き保存 / 保留 / OK・公開. Published cards show the real URL and "unpublished changes" when edited after publishing.
+- **Table `moving_tips`** (`database._ensure_moving_tips_table`, both backends): question, answer, summary_ja, notes_ja, review_notes, sources_json, topic, question_key, batch, status (review / hold / published), `version` (optimistic lock), `publish_state` (publishing / failed, 90 s stale lock), publish_error / attempts, wp_post_id, wp_url, published_* (the exact text last sent).
+- **Drafts never leave the app.** Only OK・公開 sends, and it sends exactly the on-screen text (question flattened to one line): `POST <MOVING_TIPS_SITE_URL default https://japaneseremovals.com.au>/wp-json/jr/v1/tips` body `{tip_id, version, question, answer}` only, headers `X-JR-Timestamp` + `X-JR-Signature` = HMAC-SHA256(derived key, `ts + "\n" + body`), derived key = HMAC-SHA256(`FURNITURE_ENQUIRY_KEY`, `"jr-moving-tips-publish-v1"`) hex — no new secret (WordPress derives the same from `JR_FURNITURE_KEY`). Needs theme **v1.5.19** (`inc/moving-tips.php`, post type `jr_tip`, archive `/moving-tips/`); without it the app shows "テーマ v1.5.19 以降が必要" and keeps the draft.
+- **No duplicates:** app side — version check (a stale screen gets 409 and keeps the typed text), atomic publishing claim (double press refused); WordPress side — upsert by `_jr_tip_id`, per-tip lock, older versions ignored. A lost response + retry updates the same post (same URL). A failure keeps the draft (status 確認待ち, error shown).
+- **Adding drafts:** `POST /moving-tips/import` (O, JSON `{batch, items:[{question, answer, summary_ja, notes_ja, review_notes, topic, sources:[{type: google_autocomplete|local_faq|official|jr_site|other, title, url, retrieved_on, note}]}]}`, ≤200) — plain text only, every item becomes 確認待ち, near-duplicate questions (token Jaccard ≥ 0.6 vs every saved tip, or within the batch) are skipped and reported. Search volume is never stored or shown; local-business FAQ questions are labelled as such, not as Google searches.
+- Instagram: not built (later).
+- Test: `scripts/test_moving_tips_e2e.py` (SQLite + Postgres).
+
 ## 8. Truck conflict / double booking
 
 - **Blocking statuses** (`double_booking.blocks_availability`): Confirmed, On Route, Paid, Completed. Pending, Quote, Cancelled, In Progress and Invoiced never block.
@@ -493,6 +504,7 @@ export GOOGLE_CALENDAR_ENABLED=false GMAIL_INBOX_ENABLED=false XERO_ENABLED=fals
 | Staff weekly PDF | `test_staff_weekly_pdf_e2e.py` (screen ↔ PDF job/paid match, sort, Sunday, overrides, break, 45-min call out, Extra Pay, no duplicates, long text/Japanese inside columns, year crossing, busy week) |
 | Postgres boot | `test_postgres_init_ddl_e2e.py`, `test_postgres_invoice_sequence_init.py` |
 | Website quote → booking attribution (API key / 422 / no personal data / duplicate re-send, quote → Check to Confirm → Confirm counted once, WQ ref / FL / email-hash linking, never guesses, pre-tracking not counted, Unknown, report / booking page / login) | `test_website_leads_e2e.py` (also passes on Postgres) |
+| Moving Tips 質問箱 (admin only, drafts never sent, edited text sent exactly, stale screen 409, failure keeps draft + retry, double press / lost response = one post, published edit updates same post, real HTTP HMAC, nav, one-line question) | `test_moving_tips_e2e.py` (also passes on Postgres) |
 | Admin Furniture Lists live search (FL code start/middle/end with or without FL-, name / email / booking name, phone +61 / 04 / spaces / hyphens, booking ID, all lists newest first, read only + no sweep, page markup / no-JS ?q=, login) | `test_furniture_lists_search_e2e.py` (also passes on Postgres) |
 | Staff Portal furniture (compact card: items + m³ + PDF only, no block without a list, 50+ items, latest/yellow, Individual/All Staff views, PDF, read only, one query) | `test_staff_furniture_e2e.py` (also passes on Postgres) |
 | Furniture auto-sync (link on save / enquiry contact / Gmail, wrong-customer guards, re-send after 24 h, new list replaces old as history, "Furniture List Updated" diff on booking / Staff Portal / PDF, no duplicate versions, nothing deleted, backfill) | `test_furniture_auto_sync_e2e.py` (also passes on Postgres) |

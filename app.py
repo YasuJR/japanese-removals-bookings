@@ -19,6 +19,7 @@ from flask import (
     flash,
     g,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
@@ -80,6 +81,7 @@ import furniture_catalog
 import furniture_enquiry
 import furniture_lists
 import lead_attribution
+import moving_tips
 import furniture_matching
 import furniture_pdf
 import furniture_volume_refs
@@ -3016,6 +3018,72 @@ def website_lead_api():
         return answer(422, {"ok": False, "error": str(exc)}, "lead: invalid")
     return answer(200, {"ok": True, "quote_ref": lead["quote_ref"], "duplicate": not created,
                         "linked": bool(lead.get("booking_id"))}, "lead: " + ("received" if created else "duplicate"))
+
+
+def _moving_tips_page(status: str, overrides=None, http_status: int = 200):
+    status = status if status in moving_tips.STATUSES or status == "all" else moving_tips.REVIEW
+    response = make_response(render_template(
+        "moving_tips.html", tips=moving_tips.list_tips(status), status=status, counts=moving_tips.counts(),
+        labels=moving_tips.STATUS_LABELS, overrides=overrides or {}), http_status)
+    # Drafts are internal: never cached, never indexed.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+@app.route("/moving-tips", methods=["GET"], endpoint="moving_tips_index")
+@staff_portal_owner.owner_required
+def moving_tips_index():
+    """Moving Tips question box (admin only). Opens on 確認待ち (drafts waiting for review)."""
+    return _moving_tips_page(request.args.get("status") or moving_tips.REVIEW)
+
+
+@app.route("/moving-tips/<int:tip_id>", methods=["POST"], endpoint="moving_tips_action")
+@staff_portal_owner.owner_required
+def moving_tips_action(tip_id):
+    """下書き保存 / 保留 / OK・公開 — always with the text that was on screen."""
+    action = (request.form.get("action") or "").strip()
+    back = request.form.get("return_status") or moving_tips.REVIEW
+    question = request.form.get("question") or ""
+    answer = request.form.get("answer") or ""
+    try:
+        version = int(request.form.get("version") or 0)
+    except ValueError:
+        version = 0
+    username = g.user["username"] if g.get("user") else ""
+    try:
+        if action == "save":
+            tip = moving_tips.save(tip_id, question, answer, version, username)
+            flash("下書きを保存しました: “{0}”".format(tip["question"]), "success")
+            if tip.get("duplicate_warning"):
+                flash("似た質問があります（#{0} “{1}”）。重複していないか確認してください。".format(
+                    tip["duplicate_warning"]["id"], tip["duplicate_warning"]["question"]), "info")
+        elif action == "hold":
+            tip = moving_tips.save(tip_id, question, answer, version, username, status=moving_tips.HOLD)
+            flash("保留にしました: “{0}”".format(tip["question"]), "success")
+        elif action == "publish":
+            tip = moving_tips.publish(tip_id, question, answer, version, username)
+            flash("公開しました: {0}".format(tip["wp_url"]), "success")
+        else:
+            abort(400)
+    except moving_tips.TipError as exc:
+        flash(str(exc), "error")
+        # Keep what was typed on screen; nothing is lost on an error.
+        return _moving_tips_page(back, overrides={tip_id: {"question": question, "answer": answer}}, http_status=409)
+    return redirect(url_for("moving_tips_index", status=back) + "#tip-{0}".format(tip_id))
+
+
+@app.route("/moving-tips/import", methods=["POST"], endpoint="moving_tips_import")
+@staff_portal_owner.owner_required
+def moving_tips_import():
+    """Add researched drafts in bulk (JSON). Duplicates of existing tips are skipped, never added twice."""
+    try:
+        result = moving_tips.import_drafts(request.get_json(silent=True) or {})
+    except moving_tips.TipError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 422
+    response = jsonify(dict(result, ok=True))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/reports/website-leads", methods=["GET"], endpoint="website_leads_report")

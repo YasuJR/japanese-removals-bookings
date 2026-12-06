@@ -72,6 +72,22 @@
     white-space: nowrap;
   }
 
+  .mobile-top-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.35rem;
+  }
+
+  @media (max-width: 430px) {
+    .mobile-top-action {
+      padding: 0.35rem 0.6rem;
+      font-size: 0.76rem;
+    }
+    .header-inner .tagline {
+      display: none;
+    }
+  }
+
   .mobile-top-action:hover,
   .mobile-top-action:focus-visible {
     background: rgba(255, 255, 255, 0.22);

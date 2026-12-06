@@ -285,6 +285,13 @@ def _ensure_lead_attribution_tables(conn) -> None:
     lead_attribution.ensure_tables(conn)
 
 
+def _ensure_moving_tips_table(conn) -> None:
+    """Moving Tips question box (moving_tips.py)."""
+    import moving_tips
+
+    moving_tips.ensure_tables(conn)
+
+
 def _record_status(conn, booking_id: int, old_status: Optional[str], new_status: str) -> None:
     """First move into Confirmed (or later stages) → one booking_confirmations row. Never raises."""
     try:
@@ -1044,6 +1051,7 @@ def init_db() -> None:
                 _ensure_wg_stops_table(conn)
                 _ensure_gmail_confirmations_table(conn)
                 _ensure_lead_attribution_tables(conn)
+                _ensure_moving_tips_table(conn)
                 _ensure_invoice_sequence(conn)
                 _seed_crew_and_trucks(conn)
                 _ensure_indexes(conn)
@@ -1233,6 +1241,7 @@ def init_db() -> None:
         _ensure_wg_stops_table(conn)
         _ensure_gmail_confirmations_table(conn)
         _ensure_lead_attribution_tables(conn)
+        _ensure_moving_tips_table(conn)
         _ensure_invoice_sequence(conn)
         _seed_crew_and_trucks(conn)
         _ensure_indexes(conn)

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Moving Tips{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">{% endblock %}
+{% block content %}
+<section class="panel tips-box">
+  <div class="panel-head panel-head-wrap">
+    <div class="panel-head-main">
+      <h2>Moving Tips <span class="hint">質問箱</span></h2>
+      <p class="hint">新しい原稿はすべてここで下書きです。<strong>「OK・公開」を押した原稿だけ</strong>が、画面の文面そのままで公式サイトの Moving Tips に掲載されます。下書きは外部に送られません。</p>
+    </div>
+  </div>
+  <nav class="tips-tabs" aria-label="Status">
+    {% for key in ('review', 'hold', 'published', 'all') %}
+      <a href="{{ url_for('moving_tips_index', status=key) }}" class="tips-tab{% if status == key %} active{% endif %}"{% if status == key %} aria-current="page"{% endif %}>
+        {{ labels.get(key, 'すべて') }} <span class="tips-tab-count">{{ counts.get(key, 0) }}</span></a>
+    {% endfor %}
+  </nav>
+
+  {% if not tips %}
+    <p class="tips-empty">{% if status == 'review' %}確認待ちの原稿はありません。{% else %}該当する原稿はありません。{% endif %}</p>
+  {% endif %}
+
+  <ol class="tips-list">
+  {% for tip in tips %}
+    {% set o = overrides.get(tip.id) %}
+    <li class="tip-card tip-{{ tip.status }}" id="tip-{{ tip.id }}">
+      <form method="post" action="{{ url_for('moving_tips_action', tip_id=tip.id) }}" class="tip-form" data-tip-form>
+        <input type="hidden" name="version" value="{{ tip.version }}">
+        <input type="hidden" name="return_status" value="{{ status }}">
+        <div class="tip-meta">
+          <span class="tip-id">#{{ tip.id }}</span>
+          <span class="tip-status tip-status-{{ tip.status }}">{{ tip.status_label }}</span>
+          <span class="tip-words" data-word-count>{{ tip.word_count }} words</span>
+        </div>
+
+        {% if tip.publish_state == 'failed' and tip.publish_error %}
+          <p class="tip-alert tip-alert-error" role="alert">公開できませんでした：{{ tip.publish_error }}</p>
+        {% elif tip.publish_state == 'publishing' %}
+          <p class="tip-alert">公開処理中です。少し待ってから再読み込みしてください。</p>
+        {% endif %}
+        {% if tip.status == 'published' and tip.wp_url %}
+          <p class="tip-url">公開URL：<a href="{{ tip.wp_url }}" target="_blank" rel="noopener noreferrer">{{ tip.wp_url }}</a></p>
+          {% if tip.unpublished_changes %}<p class="tip-alert">公開中の記事とは違う編集が保存されています。「OK・公開」で更新されます。</p>{% endif %}
+        {% endif %}
+
+        <label class="tip-label" for="q-{{ tip.id }}">英語の質問</label>
+        <textarea id="q-{{ tip.id }}" class="tip-question" name="question" rows="2" maxlength="200" required data-autosize>{{ o.question if o else tip.question }}</textarea>
+
+        <label class="tip-label" for="a-{{ tip.id }}">英語の回答</label>
+        <textarea id="a-{{ tip.id }}" class="tip-answer" name="answer" rows="5" maxlength="3000" required data-autosize>{{ o.answer if o else tip.answer }}</textarea>
+        <p class="hint tip-format-hint">空行で段落、「- 」で始まる行は箇条書きになります。</p>
+
+        {% if tip.summary_ja %}
+          <div class="tip-block"><p class="tip-label">日本語の要約</p><p class="tip-summary">{{ tip.summary_ja }}</p></div>
+        {% endif %}
+        {% if tip.notes_ja %}
+          <div class="tip-block tip-check"><p class="tip-label">ヤスに確認したいこと</p><p>{{ tip.notes_ja }}</p></div>
+        {% endif %}
+
+        <div class="tip-block">
+          <p class="tip-label">出典</p>
+          {% if tip.sources %}
+          <ul class="tip-sources">
+            {% for src in tip.sources %}
+              <li><span class="tip-source-type">{{ src.type_label }}</span>
+                {% if src.url %}<a href="{{ src.url }}" target="_blank" rel="noopener noreferrer">{{ src.title or src.url }}</a>{% else %}{{ src.title }}{% endif %}
+                {% if src.retrieved_on %}<span class="tip-source-date">取得 {{ src.retrieved_on }}</span>{% endif %}
+                {% if src.note %}<span class="tip-source-note">{{ src.note }}</span>{% endif %}</li>
+            {% endfor %}
+          </ul>
+          {% else %}<p class="hint">出典なし</p>{% endif %}
+        </div>
+        {% if tip.review_notes %}
+          <details class="tip-review"><summary>確認担当のメモ</summary><p>{{ tip.review_notes }}</p></details>
+        {% endif %}
+
+        <div class="tip-actions">
+          <button type="submit" name="action" value="save" class="btn-secondary">下書き保存</button>
+          {% if tip.status != 'published' %}<button type="submit" name="action" value="hold" class="btn-secondary">保留</button>{% endif %}
+          <button type="submit" name="action" value="publish" class="btn-primary" data-confirm="この画面の文面で公式サイトに{{ '更新' if tip.status == 'published' else '公開' }}します。よろしいですか？">OK・公開</button>
+        </div>
+      </form>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+<script>
+(function () {
+  function size(t) { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; }
+  document.querySelectorAll('[data-autosize]').forEach(function (t) {
+    size(t);
+    t.addEventListener('input', function () {
+      size(t);
+      var c = t.form.querySelector('[data-word-count]');
+      if (c && t.name === 'answer') { c.textContent = (t.value.trim() ? t.value.trim().split(/\s+/).length : 0) + ' words'; }
+    });
+  });
+  document.querySelectorAll('[data-tip-form]').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      var btn = e.submitter;
+      if (form.dataset.sent) { e.preventDefault(); return; }          // no double press
+      if (btn && btn.dataset.confirm && !window.confirm(btn.dataset.confirm)) { e.preventDefault(); return; }
+      form.dataset.sent = '1';
+      setTimeout(function () { form.querySelectorAll('button').forEach(function (b) { b.disabled = true; }); }, 0);
+    });
+  });
+})();
+</script>
+{% endblock %}

@@ -34,6 +34,8 @@ DESKTOP_PRIMARY = [
     "Crew",
     "Search",
     "Furniture Lists",  # admins only (the test client is an admin)
+    "WG Orders",  # admins only
+    "Moving Tips",  # admins only
     "Settings",
     "Log out",
 ]
