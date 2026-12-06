@@ -4811,3 +4811,12 @@ button:disabled {
 .gmail-addresses dt { font-size: 0.8rem; color: var(--muted); margin: 0; }
 .gmail-addresses dd { margin: 0.1rem 0 0; }
 @media (min-width: 700px) { .gmail-addresses { grid-template-columns: 1fr 1fr; } }
+
+/* Search → quote → booking report */
+.lead-report-days { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.lead-report-window { margin: 0.4rem 0 0.8rem; }
+.lead-report-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.6rem; margin: 0 0 1rem; }
+.lead-report-total { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.7rem 0.9rem; border: 1px solid #dbe3ec; border-radius: 10px; background: #fff; }
+.lead-report-total strong { font-size: 1.6rem; color: var(--navy); }
+.lead-report-pages { margin: 0.2rem 0 1rem; padding-left: 1.1rem; }
+.booking-lead-source { margin: 0.6rem 0; }

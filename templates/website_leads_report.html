@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Search → quote → booking{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head panel-head-wrap">
+    <div class="panel-head-main">
+      <h2>Search → quote → booking</h2>
+      <p class="hint">Website quote form submissions (counted when the quote is saved; a re-send is never counted twice) and bookings that became Confirmed for the first time. The source is where the visitor first arrived from; when it cannot be told it is <strong>Unknown (不明)</strong>. No names, emails, phone numbers or addresses are stored for this report.</p>
+    </div>
+    <nav class="lead-report-days" aria-label="Period">
+      {% for d in (7, 28, 90) %}<a class="btn-{{ 'primary' if report.days == d else 'secondary' }} btn-sm" href="{{ url_for('website_leads_report', days=d) }}">{{ d }} days</a>{% endfor %}
+    </nav>
+  </div>
+  <p class="lead-report-window"><strong>Period:</strong> {{ report.since_display }} → now{% if report.clipped %} · <span class="furniture-link-badge furniture-link-possible">計測開始後から集計 / counted since tracking started</span>{% endif %}<br>
+    <span class="hint">Tracking started {{ report.tracking_started_display }}. Earlier quotes and bookings have no recorded source and are not estimated.</span></p>
+
+  <div class="lead-report-totals">
+    <div class="lead-report-total"><span class="hint">Google search clicks</span><strong>—</strong><span class="hint">Search Console not connected</span></div>
+    <div class="lead-report-total"><span class="hint">Quotes saved</span><strong data-total-quotes>{{ report.totals.quotes }}</strong><span class="hint">{{ report.totals.linked }} linked to a booking</span></div>
+    <div class="lead-report-total"><span class="hint">Confirmed (first time)</span><strong data-total-confirmed>{{ report.totals.confirmed }}</strong><span class="hint">{{ report.totals.confirmed_from_quotes }} from a website quote</span></div>
+  </div>
+
+  <div class="table-scroll">
+    <table class="sheet lead-report-table">
+      <thead><tr><th>Source</th><th>Quotes saved</th><th>Linked to booking</th><th>Confirmed</th></tr></thead>
+      <tbody>
+        {% for r in report.rows %}
+        <tr data-channel="{{ r.channel }}"><td>{{ r.label }}</td><td class="center">{{ r.quotes }}</td><td class="center">{{ r.linked }}</td><td class="center">{{ r.confirmed }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Confirmed bookings without a linked website quote (phone, SMS, repeat customers, or a quote that could not be matched for certain) are counted under Unknown (不明).</p>
+
+  {% if report.landing_pages %}
+  <h3>First page visited (quotes)</h3>
+  <ul class="lead-report-pages">
+    {% for page, c in report.landing_pages %}<li><code>{{ page }}</code> — {{ c.quotes }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
+  <h3>Latest quotes</h3>
+  {% if report.leads %}
+  <div class="table-scroll">
+    <table class="sheet">
+      <thead><tr><th>Ref</th><th>Saved</th><th>Source</th><th>First page</th><th>Furniture list</th><th>Booking</th></tr></thead>
+      <tbody>
+        {% for l in report.leads %}
+        <tr><td><strong>{{ l.quote_ref }}</strong></td><td class="nowrap">{{ l.saved_display }}</td><td>{{ l.channel_label }}{% if l.referrer_host and l.channel in ('referral', 'social', 'other_search') %} <span class="hint">({{ l.referrer_host }})</span>{% endif %}{% if l.utm_campaign %} <span class="hint">· {{ l.utm_campaign }}</span>{% endif %}</td>
+          <td><code>{{ l.landing_page or '—' }}</code></td><td>{{ l.furniture_list or '—' }}</td>
+          <td>{% if l.booking_id %}<a href="{{ url_for('view_booking', booking_id=l.booking_id) }}">#{{ l.booking_id }}</a> <span class="hint">({{ l.linked_by }})</span>{% else %}<span class="hint">not linked yet</span>{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No website quotes in this period yet.</p>
+  {% endif %}
+  {% if report.test_leads %}
+  <h3>Office test quotes <span class="hint">(utm_campaign=jr-internal-test — not counted above)</span></h3>
+  <ul class="lead-report-pages" data-test-leads>
+    {% for l in report.test_leads %}<li><strong>{{ l.quote_ref }}</strong> · {{ l.saved_display }} · first page <code>{{ l.landing_page or '—' }}</code> · {% if l.booking_id %}booking #{{ l.booking_id }} ({{ l.linked_by }}){% else %}not linked{% endif %}{% if l.confirmed %} · Confirmed{% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock %}

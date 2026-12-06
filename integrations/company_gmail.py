@@ -32,6 +32,7 @@ import json
 import logging
 import os
 import random
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -444,6 +445,8 @@ def _extract(service, msg: Dict[str, Any], ask, today_iso: str) -> Tuple[Dict[st
     import furniture_lists
 
     fields["furniture_list_ids"] = furniture_lists.public_ids_in(thread_text + "\n" + (context or ""))
+    # Website quote reference (WQ-<n>, from the quote email) → links the booking to its search source.
+    fields["website_quote_refs"] = sorted({"WQ-" + n for n in re.findall(r"\bWQ-(\d{1,10})\b", thread_text + "\n" + (context or ""), re.I)})
     if not fields["email"] and customer:
         fields["email"] = customer  # the address we sent the confirmation to
         fields["missing"] = [f for f in fields["missing"] if f != "email"]
@@ -621,6 +624,7 @@ def create_check_booking(msg: Dict[str, Any], fields: Dict[str, Any]) -> int:
         "summary": fields.get("summary") or "",
         "missing": fields.get("missing") or [],
         "uncertain": fields.get("uncertain") or [],
+        "website_quote_refs": fields.get("website_quote_refs") or [],
         "imported_at": _now_iso(),
     }
     db.save_booking_gmail_fields(booking_id, msg.get("threadId") or "", json.dumps(review, ensure_ascii=False))

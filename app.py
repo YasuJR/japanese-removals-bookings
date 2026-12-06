@@ -79,6 +79,7 @@ import double_booking
 import furniture_catalog
 import furniture_enquiry
 import furniture_lists
+import lead_attribution
 import furniture_matching
 import furniture_pdf
 import furniture_volume_refs
@@ -2776,8 +2777,18 @@ def view_booking(booking_id):
         app.logger.exception("Furniture list lookup failed for booking %s", booking_id)
         furniture = None
         furniture_history_lists = []
+    website_lead = None
+    try:
+        lead_attribution.link_booking(booking_id)  # e.g. its furniture list was linked just above
+        website_lead = lead_attribution.lead_for_booking(booking_id)
+        if website_lead:
+            website_lead["channel_label"] = lead_attribution.CHANNELS.get(website_lead["channel"], lead_attribution.CHANNELS["unknown"])
+            website_lead["saved_display"] = lead_attribution.format_perth(website_lead.get("saved_at"))
+    except Exception:
+        app.logger.exception("Website lead lookup failed for booking %s", booking_id)
     return render_template(
         "view_booking.html",
+        website_lead=website_lead,
         booking=row,
         furniture=furniture,
         furniture_history_lists=furniture_history_lists,
@@ -2977,6 +2988,50 @@ def furniture_photo_delete(token, photo_id):
     if not row:
         return jsonify({"ok": False, "error": "This link is not valid."}), 404
     return jsonify({"ok": furniture_lists.delete_photo(row["id"], photo_id)})
+
+
+@app.route("/api/website-leads", methods=["POST"], endpoint="website_lead_api")
+def website_lead_api():
+    """Website (server to server) reports a saved quote: source + first page, no personal data.
+
+    Header X-JR-Enquiry-Key = FURNITURE_ENQUIRY_KEY (same key and IP lock-out as the list PDF API).
+    Idempotent on quote_ref: a re-send answers 200 with "duplicate": true and is not counted again.
+    """
+    ip_address = request.remote_addr or ""
+    def answer(status, body, outcome):
+        furniture_enquiry.log_request(ip_address, "lead", status, outcome)
+        response = jsonify(body)
+        response.status_code = status
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if not config.furniture_enquiry_key():
+        return answer(503, {"ok": False, "error": "not configured"}, "lead: not configured")
+    if furniture_enquiry.recent_bad_keys(ip_address) >= furniture_enquiry.BAD_KEYS_PER_IP_PER_HOUR:
+        return answer(429, {"ok": False, "error": "too many requests"}, "lead: rate limited")
+    if not furniture_enquiry.key_ok(request.headers.get("X-JR-Enquiry-Key")):
+        return answer(401, {"ok": False, "error": "unauthorized"}, "bad key")
+    try:
+        lead, created = lead_attribution.receive_lead(request.get_json(silent=True) or {})
+    except lead_attribution.LeadError as exc:
+        return answer(422, {"ok": False, "error": str(exc)}, "lead: invalid")
+    return answer(200, {"ok": True, "quote_ref": lead["quote_ref"], "duplicate": not created,
+                        "linked": bool(lead.get("booking_id"))}, "lead: " + ("received" if created else "duplicate"))
+
+
+@app.route("/reports/website-leads", methods=["GET"], endpoint="website_leads_report")
+@auth.login_required
+def website_leads_report():
+    """Search → quote → Confirmed, counted from when tracking started (read only)."""
+    try:
+        days = max(1, min(365, int(request.args.get("days") or 28)))
+    except ValueError:
+        days = 28
+    try:
+        lead_attribution.relink_open_leads()
+    except Exception:
+        app.logger.exception("Website lead relink failed")
+    data = lead_attribution.report(days)
+    return render_template("website_leads_report.html", report=data, channels=lead_attribution.CHANNELS)
 
 
 @app.route("/api/enquiry-list/<fl_id>.pdf", methods=["GET"], endpoint="furniture_enquiry_pdf")

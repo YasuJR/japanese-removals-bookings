@@ -93,6 +93,12 @@
 
   {% include '_booking_furniture_panel.html' %}
 
+  <p class="booking-lead-source hint" data-website-lead>
+    <strong>Website quote:</strong>
+    {% if website_lead %}{{ website_lead.quote_ref }} · {{ website_lead.channel_label }}{% if website_lead.landing_page %} · first page {{ website_lead.landing_page }}{% endif %} · saved {{ website_lead.saved_display }} <span class="muted">(linked by {{ website_lead.linked_by }})</span>
+    {% else %}none linked — source Unknown (不明){% endif %}
+  </p>
+
   <section class="booking-details-section">
     <h3>Pricing &amp; invoice</h3>
     <dl class="booking-details-grid booking-details-pricing">

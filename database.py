@@ -278,6 +278,32 @@ def _ensure_gmail_confirmations_table(conn) -> None:
     )
 
 
+def _ensure_lead_attribution_tables(conn) -> None:
+    """Website quote → booking attribution and first-confirmation log (lead_attribution.py)."""
+    import lead_attribution
+
+    lead_attribution.ensure_tables(conn)
+
+
+def _record_status(conn, booking_id: int, old_status: Optional[str], new_status: str) -> None:
+    """First move into Confirmed (or later stages) → one booking_confirmations row. Never raises."""
+    try:
+        import lead_attribution
+
+        lead_attribution.record_status(conn, booking_id, old_status, new_status)
+    except Exception:  # measurement must never block saving a booking
+        logger.exception("Could not record confirmation for booking %s", booking_id)
+
+
+def _link_website_lead(booking_id: int) -> None:
+    try:
+        import lead_attribution
+
+        lead_attribution.link_booking(booking_id)
+    except Exception:
+        logger.exception("Could not link website lead for booking %s", booking_id)
+
+
 def _ensure_wg_stops_table(conn) -> None:
     """WG Day delivery stops (wg_orders.py). One booking = one WG Day."""
     pg = db_backend.is_postgres()
@@ -1017,6 +1043,7 @@ def init_db() -> None:
                 _backfill_furniture_versions(conn)
                 _ensure_wg_stops_table(conn)
                 _ensure_gmail_confirmations_table(conn)
+                _ensure_lead_attribution_tables(conn)
                 _ensure_invoice_sequence(conn)
                 _seed_crew_and_trucks(conn)
                 _ensure_indexes(conn)
@@ -1205,6 +1232,7 @@ def init_db() -> None:
         _backfill_furniture_versions(conn)
         _ensure_wg_stops_table(conn)
         _ensure_gmail_confirmations_table(conn)
+        _ensure_lead_attribution_tables(conn)
         _ensure_invoice_sequence(conn)
         _seed_crew_and_trucks(conn)
         _ensure_indexes(conn)
@@ -1450,8 +1478,11 @@ def create_booking(
                 (gmail_message_id or "").strip(),
             ),
         )
+        new_id = int(cursor.lastrowid)
+        _record_status(conn, new_id, None, job_status.normalize(status))
         conn.commit()
-        return int(cursor.lastrowid)
+    _link_website_lead(new_id)
+    return new_id
 
 
 def update_booking(
@@ -1477,6 +1508,7 @@ def update_booking(
     status: str = job_status.DEFAULT_STATUS,
 ) -> bool:
     with get_connection() as conn:
+        old = conn.execute("SELECT status FROM bookings WHERE id = ?", (booking_id,)).fetchone()
         cursor = conn.execute(
             """
             UPDATE bookings SET
@@ -1524,8 +1556,13 @@ def update_booking(
                 booking_id,
             ),
         )
+        changed = cursor.rowcount > 0
+        if changed and old is not None:
+            _record_status(conn, booking_id, dict(old)["status"], job_status.normalize(status))
         conn.commit()
-        return cursor.rowcount > 0
+    if changed:
+        _link_website_lead(booking_id)
+    return changed
 
 
 def update_booking_invoice_fields(
@@ -1808,10 +1845,13 @@ def save_booking_work_period_2(booking_id: int, fields: Dict[str, Any]) -> None:
 
 def update_booking_status(booking_id: int, status: str) -> None:
     with get_connection() as conn:
+        old = conn.execute("SELECT status FROM bookings WHERE id = ?", (booking_id,)).fetchone()
         conn.execute(
             "UPDATE bookings SET status = ? WHERE id = ?",
             (job_status.normalize(status), booking_id),
         )
+        if old is not None:
+            _record_status(conn, booking_id, dict(old)["status"], job_status.normalize(status))
         conn.commit()
 
 
@@ -2815,6 +2855,7 @@ def save_booking_gmail_fields(booking_id: int, thread_id: str, review_json: str)
             ((thread_id or "").strip(), review_json or "", int(booking_id)),
         )
         conn.commit()
+    _link_website_lead(int(booking_id))
 
 
 def list_check_to_confirm_bookings() -> List[Dict[str, Any]]:

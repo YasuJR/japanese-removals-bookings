@@ -75,6 +75,10 @@ def _recent(ip: str, only_bad_key: bool) -> int:
     return int(dict(row)["n"] or 0)
 
 
+def recent_bad_keys(ip: str) -> int:
+    return _recent(ip, only_bad_key=True)
+
+
 def key_ok(sent: Any) -> bool:
     expected = config.furniture_enquiry_key()
     if not expected or not sent:
