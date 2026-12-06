@@ -259,23 +259,122 @@ def map_for_bookings(booking_ids: Iterable[Any]) -> Dict[int, Dict[str, Any]]:
     return out
 
 
-def list_recent(limit: int = 200) -> List[Dict[str, Any]]:
+_LIST_INDEX_SQL = (
+    "SELECT f.id, f.public_id, f.booking_id, f.source, f.status, f.contact_name, "
+    "f.contact_email, f.contact_phone, f.contact_move_date, f.estimated_m3, "
+    "f.item_count, f.photo_count, f.created_at, f.updated_at, f.submitted_at, f.match_status, f.match_reason, "
+    "b.customer_name AS booking_customer, b.move_date AS booking_move_date, "
+    "b.phone AS booking_phone, b.email AS booking_email "
+    "FROM furniture_lists f LEFT JOIN bookings b ON b.id = f.booking_id "
+    "ORDER BY f.updated_at DESC, f.id DESC"
+)
+
+
+def _index_rows(limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Read only: every furniture list (newest update first) with its booking's name / phone / email."""
+    sql, params = _LIST_INDEX_SQL, ()
+    if limit is not None:
+        sql, params = sql + " LIMIT ?", (int(limit),)
     with db.get_connection() as conn:
-        rows = conn.execute(
-            "SELECT f.id, f.public_id, f.booking_id, f.source, f.status, f.contact_name, "
-            "f.contact_email, f.contact_phone, f.contact_move_date, f.estimated_m3, "
-            "f.item_count, f.photo_count, f.created_at, f.updated_at, f.submitted_at, f.match_status, f.match_reason, "
-            "b.customer_name AS booking_customer, b.move_date AS booking_move_date "
-            "FROM furniture_lists f LEFT JOIN bookings b ON b.id = f.booking_id "
-            "ORDER BY f.updated_at DESC, f.id DESC LIMIT ?",
-            (int(limit),),
-        ).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     out = []
     for row in rows:
         item = dict(row)
         item["status_label"] = STATUS_LABELS.get(item.get("status"), "Not started")
         item["updated_display"] = format_perth(item.get("updated_at"))
         out.append(item)
+    return out
+
+
+def count_lists() -> int:
+    with db.get_connection() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM furniture_lists").fetchone()
+    return int(dict(row)["n"])
+
+
+def list_recent(limit: int = 200) -> List[Dict[str, Any]]:
+    return _index_rows(limit)
+
+
+def _phone_national(value: Any) -> str:
+    """Digits of a phone number in 0-prefixed national form: "+61 411 270 966" / "0411-270-966" → "0411270966"."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    if digits.startswith("0061"):
+        digits = digits[2:]
+    if digits.startswith("61") and len(digits) >= 11:
+        digits = "0" + digits[2:]
+    return digits
+
+
+def _query_phone_forms(text: str) -> List[str]:
+    """Phone digits a query may mean: as typed, and with +61 / 61 / 0061 turned into a leading 0."""
+    digits = re.sub(r"\D", "", text)
+    if not digits:
+        return []
+    forms = {digits}
+    for prefix in ("0061", "61"):
+        if digits.startswith(prefix) and len(digits) > len(prefix):
+            forms.add("0" + digits[len(prefix):])
+    if text.strip().startswith("+") and digits.startswith("61"):
+        forms.discard(digits)
+    return sorted(forms)
+
+
+_PHONE_QUERY = re.compile(r"^[\s\d+()\-.]+$")
+
+
+def _search_fields(item: Dict[str, Any]) -> Dict[str, Any]:
+    ref = str(item.get("public_id") or "")
+    booking_id = str(item.get("booking_id") or "")
+    text = " ".join(str(item.get(k) or "") for k in (
+        "contact_name", "booking_customer", "contact_email", "booking_email"))
+    return {
+        # The code after "FL-" (every reference starts with FL-, so "f" must not match them all).
+        "ref": re.sub(r"[^a-z0-9]", "", ref.lower().split("-", 1)[-1]),
+        "text": text.lower(),
+        "phones": [p for p in (_phone_national(item.get("contact_phone")), _phone_national(item.get("booking_phone"))) if p],
+        "booking_id": booking_id,
+    }
+
+
+def _matches_phone(fields: Dict[str, Any], text: str) -> bool:
+    forms = _query_phone_forms(text)
+    return bool(forms) and any(f in p for f in forms for p in fields["phones"])
+
+
+def _matches_token(fields: Dict[str, Any], token: str) -> bool:
+    key = re.sub(r"[^a-z0-9]", "", token)
+    if key == "fl":                      # just the "FL-" prefix typed so far: every reference
+        return True
+    for ref_key in (key, key[2:] if key.startswith("fl") else ""):
+        if ref_key and ref_key in fields["ref"]:
+            return True
+    if token in fields["text"]:
+        return True
+    bare = token.lstrip("#")
+    if bare.isdigit() and fields["booking_id"].startswith(bare):
+        return True
+    return bool(_PHONE_QUERY.match(token)) and _matches_phone(fields, token)
+
+
+def search_lists(query: Any = "") -> List[Dict[str, Any]]:
+    """Admin Furniture Lists search over **all** saved lists (read only, newest update first).
+
+    Partial and case-insensitive: FL reference anywhere ("3hs", "sfj2", "fl-3hs", no "FL-" needed),
+    customer name (list contact or linked booking), email, phone (spaces / hyphens / +61 vs 0
+    ignored) and booking ID ("123" or "#123"). Several words must all match. Empty → every list.
+    Never writes and never triggers automatic linking."""
+    q = str(query or "").strip().lower()[:120]
+    rows = _index_rows()
+    if not q:
+        return rows
+    tokens = q.split()
+    phone_like = bool(_PHONE_QUERY.match(q)) and len(re.sub(r"\D", "", q)) >= 2
+    out = []
+    for item in rows:
+        fields = _search_fields(item)
+        if (phone_like and _matches_phone(fields, q)) or all(_matches_token(fields, t) for t in tokens):
+            out.append(item)
     return out
 
 

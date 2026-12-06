@@ -3229,15 +3229,36 @@ def furniture_lists_index():
             return redirect(url_for("office_furniture_list", list_id=row["id"]))
         flash("No furniture list found for {0}.".format(code.strip() or "that code"), "error")
         return redirect(url_for("furniture_lists_index"))
-    furniture_matching.maybe_sweep("periodic (Furniture lists page)")
-    lists = furniture_lists.list_recent()
+    query = (request.args.get("q") or "").strip()[:120]
+    if not query:
+        # Existing periodic auto-match on a plain page view; a search never triggers it.
+        furniture_matching.maybe_sweep("periodic (Furniture lists page)")
+    lists = furniture_lists.search_lists(query)
     return render_template(
         "furniture_lists_index.html",
         lists=lists,
+        query=query,
+        total_lists=furniture_lists.count_lists(),
         suggestions=furniture_matching.suggestion_map([f["id"] for f in lists if not f.get("booking_id")]),
         match_counts=furniture_matching.summary_counts(),
         link_log=furniture_matching.recent_log(limit=40),
     )
+
+
+@app.route("/furniture-lists/search", methods=["GET"], endpoint="furniture_lists_search")
+@auth.login_required
+def furniture_lists_search():
+    """Live search for the Furniture Lists page (read only: no writes, no automatic linking)."""
+    query = (request.args.get("q") or "").strip()[:120]
+    lists = furniture_lists.search_lists(query)
+    html = render_template(
+        "_furniture_lists_rows.html",
+        lists=lists,
+        suggestions=furniture_matching.suggestion_map([f["id"] for f in lists if not f.get("booking_id")]),
+    )
+    response = jsonify({"q": query, "count": len(lists), "total": furniture_lists.count_lists(), "html": html})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/furniture-lists/volumes", methods=["GET", "POST"], endpoint="furniture_volumes_admin")

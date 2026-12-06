@@ -1,0 +1,30 @@
+{# Furniture Lists page rows (also returned by /furniture-lists/search for the live search). Needs `lists`, `suggestions`. #}
+        {% for f in lists %}
+        <tr>
+          <td><a class="customer-link" href="{{ url_for('office_furniture_list', list_id=f.id) }}"><strong>{{ f.public_id }}</strong></a></td>
+          <td>{% include '_furniture_status_badge.html' %}</td>
+          <td>
+            {% if f.booking_id %}
+            <a href="{{ url_for('view_booking', booking_id=f.booking_id) }}">#{{ f.booking_id }} · {{ f.booking_customer or '—' }}</a>
+            {% else %}
+            {% set sugg = suggestions.get(f.id) if suggestions else None %}
+            {% if sugg %}
+            <span class="furniture-link-badge furniture-link-possible">Possible Match</span>
+            {% for s in sugg[:2] %}<a href="{{ url_for('view_booking', booking_id=s.booking_id) }}">#{{ s.booking_id }} · {{ s.customer_name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+            {% else %}
+            <span class="furniture-link-badge furniture-link-none">Not Linked</span>
+            {% endif %}
+            {% if f.contact_name or f.contact_phone %} · {{ f.contact_name }} {{ f.contact_phone }}{% endif %}
+            {% if f.match_reason and f.source == 'website' and f.status != 'not_started' %}<div class="hint furniture-match-cell">{{ f.match_reason }}</div>{% endif %}
+            {% endif %}
+          </td>
+          <td class="center">{{ '%.1f'|format(f.estimated_m3 or 0) }}</td>
+          <td class="center">{{ f.item_count }}</td>
+          <td class="center">{{ f.photo_count }}</td>
+          <td>{{ 'Website' if f.source == 'website' else 'Booking' }}</td>
+          <td class="nowrap">{{ f.updated_display }}</td>
+        </tr>
+        {% endfor %}
+        {% if not lists %}
+        <tr class="fl-search-empty-row"><td colspan="8" class="empty">No furniture lists match.</td></tr>
+        {% endif %}

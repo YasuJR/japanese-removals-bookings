@@ -3987,8 +3987,23 @@ button:disabled {
 .furniture-panel-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.6rem; }
 .furniture-copy-fallback { width: 100%; margin-top: 0.5rem; }
 .furniture-attach-hint { margin-top: 0.75rem; }
-.furniture-lookup-form { display: flex; gap: 0.5rem; align-items: center; }
-.furniture-lookup-form input { max-width: 10rem; }
+/* Furniture Lists: live search (partial match on FL ref / name / phone / email / booking #) */
+.fl-search { position: relative; display: flex; align-items: center; margin: 0.4rem 0 0.35rem; max-width: 40rem; }
+.fl-search-icon { position: absolute; left: 0.85rem; font-size: 1.35rem; line-height: 1; color: var(--muted); pointer-events: none; }
+.fl-search .fl-search-input {
+  width: 100%; max-width: none; box-sizing: border-box; min-height: 52px;
+  padding: 0.7rem 3rem 0.7rem 2.6rem; font-size: 1.1rem; border: 2px solid #b9c7d6; border-radius: 12px; background: #fff;
+}
+.fl-search .fl-search-input:focus { outline: none; border-color: var(--navy, #1b2a4a); box-shadow: 0 0 0 3px rgba(27, 42, 74, 0.15); }
+.fl-search-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.fl-search-clear {
+  position: absolute; right: 0.35rem; width: 44px; height: 44px; border: 0; border-radius: 10px;
+  background: transparent; font-size: 1.6rem; line-height: 1; color: var(--muted); cursor: pointer;
+}
+.fl-search-clear:hover, .fl-search-clear:focus-visible { background: #eef0ee; color: var(--navy, #1b2a4a); }
+.fl-search-clear[hidden] { display: none; }
+.fl-search-count { margin: 0 0 0.6rem; font-weight: 700; }
+@media (max-width: 767px) { .fl-search { max-width: none; } .fl-search .fl-search-input { font-size: 16px; } }
 
 /* Furniture standard volumes (office admin) */
 .fv-sub { font-size: 0.8rem; font-weight: 400; color: var(--muted); }

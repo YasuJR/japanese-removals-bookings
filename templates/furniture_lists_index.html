@@ -8,11 +8,17 @@
       <p class="hint">Customer furniture &amp; item lists. Website lists link to their booking automatically (FL reference in the booking, or the customer’s own email / mobile). Unsure matches are shown as <span class="furniture-link-badge furniture-link-possible">Possible Match</span> — open the list or the booking to confirm.</p>
     </div>
     <a class="btn-secondary btn-sm" href="{{ url_for('furniture_volumes_admin') }}">Standard m³</a>
-    <form method="post" class="furniture-lookup-form">
-      <input id="fl-code" name="code" placeholder="FL-XXXXXX" aria-label="List reference" required>
-      <button type="submit" class="btn-secondary btn-sm">Open</button>
-    </form>
   </div>
+  <form method="get" action="{{ url_for('furniture_lists_index') }}" class="fl-search" role="search" data-fl-search
+        data-search-url="{{ url_for('furniture_lists_search') }}">
+    <label class="sr-only" for="fl-search-input">Search furniture lists</label>
+    <span class="fl-search-icon" aria-hidden="true">⌕</span>
+    <input id="fl-search-input" class="fl-search-input" type="search" name="q" value="{{ query }}"
+           placeholder="Search FL ref, name, phone, email or booking #" autocomplete="off" autocapitalize="off"
+           spellcheck="false" enterkeyhint="search" data-fl-search-input>
+    <button type="button" class="fl-search-clear" data-fl-search-clear aria-label="Clear search"{% if not query %} hidden{% endif %}>×</button>
+  </form>
+  <p class="fl-search-count hint" data-fl-search-count aria-live="polite">{% if query %}{{ lists|length }} of {{ total_lists }} list{{ '' if total_lists == 1 else 's' }} match “{{ query }}”{% else %}{{ total_lists }} list{{ '' if total_lists == 1 else 's' }}{% endif %}</p>
   {% if match_counts %}
   <div class="furniture-match-summary">
     <span class="hint">Sent website lists:</span>
@@ -25,45 +31,52 @@
     </form>
   </div>
   {% endif %}
-  {% if lists %}
+  {% if total_lists %}
   <div class="table-scroll">
-    <table class="sheet">
+    <table class="sheet fl-index-table">
       <thead>
         <tr><th>Reference</th><th>Status</th><th>Booking / contact</th><th>Approx. m³</th><th>Items</th><th>Photos</th><th>Source</th><th>Last updated</th></tr>
       </thead>
-      <tbody>
-        {% for f in lists %}
-        <tr>
-          <td><a class="customer-link" href="{{ url_for('office_furniture_list', list_id=f.id) }}"><strong>{{ f.public_id }}</strong></a></td>
-          <td>{% include '_furniture_status_badge.html' %}</td>
-          <td>
-            {% if f.booking_id %}
-            <a href="{{ url_for('view_booking', booking_id=f.booking_id) }}">#{{ f.booking_id }} · {{ f.booking_customer or '—' }}</a>
-            {% else %}
-            {% set sugg = suggestions.get(f.id) if suggestions else None %}
-            {% if sugg %}
-            <span class="furniture-link-badge furniture-link-possible">Possible Match</span>
-            {% for s in sugg[:2] %}<a href="{{ url_for('view_booking', booking_id=s.booking_id) }}">#{{ s.booking_id }} · {{ s.customer_name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
-            {% else %}
-            <span class="furniture-link-badge furniture-link-none">Not Linked</span>
-            {% endif %}
-            {% if f.contact_name or f.contact_phone %} · {{ f.contact_name }} {{ f.contact_phone }}{% endif %}
-            {% if f.match_reason and f.source == 'website' and f.status != 'not_started' %}<div class="hint furniture-match-cell">{{ f.match_reason }}</div>{% endif %}
-            {% endif %}
-          </td>
-          <td class="center">{{ '%.1f'|format(f.estimated_m3 or 0) }}</td>
-          <td class="center">{{ f.item_count }}</td>
-          <td class="center">{{ f.photo_count }}</td>
-          <td>{{ 'Website' if f.source == 'website' else 'Booking' }}</td>
-          <td class="nowrap">{{ f.updated_display }}</td>
-        </tr>
-        {% endfor %}
+      <tbody data-fl-search-rows>
+        {% include "_furniture_lists_rows.html" %}
       </tbody>
     </table>
   </div>
   {% else %}
   <p class="empty">No furniture lists yet.</p>
   {% endif %}
+  <script>
+  (function () {
+    var form = document.querySelector("[data-fl-search]");
+    if (!form) return;
+    var input = form.querySelector("[data-fl-search-input]");
+    var clear = form.querySelector("[data-fl-search-clear]");
+    var rows = document.querySelector("[data-fl-search-rows]");
+    var count = document.querySelector("[data-fl-search-count]");
+    var url = form.getAttribute("data-search-url");
+    var timer = null, seq = 0, ctrl = null;
+    function plural(n) { return n === 1 ? " list" : " lists"; }
+    function run() {
+      var q = input.value.trim();
+      clear.hidden = !input.value;
+      var mine = ++seq;
+      if (ctrl) ctrl.abort();
+      ctrl = window.AbortController ? new AbortController() : null;
+      fetch(url + "?q=" + encodeURIComponent(q), { credentials: "same-origin", headers: { "Accept": "application/json" }, signal: ctrl ? ctrl.signal : undefined })
+        .then(function (res) { if (!res.ok) throw new Error(String(res.status)); return res.json(); })
+        .then(function (data) {
+          if (mine !== seq) return;
+          if (rows) rows.innerHTML = data.html;
+          count.textContent = data.q ? (data.count + " of " + data.total + plural(data.total) + " match \u201c" + data.q + "\u201d") : (data.total + plural(data.total));
+          if (window.history && history.replaceState) history.replaceState(null, "", location.pathname + (data.q ? "?q=" + encodeURIComponent(data.q) : ""));
+        })
+        .catch(function (err) { if (err && err.name === "AbortError") return; if (mine === seq) count.textContent = "Search failed — press Enter to retry."; });
+    }
+    input.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(run, 120); });
+    form.addEventListener("submit", function (e) { e.preventDefault(); clearTimeout(timer); run(); });
+    clear.addEventListener("click", function () { input.value = ""; clearTimeout(timer); run(); input.focus(); });
+  })();
+  </script>
   {% if link_log %}
   <details class="furniture-link-log">
     <summary>Link log (latest {{ link_log|length }})</summary>
