@@ -10,7 +10,8 @@
   G  publish failure keeps the draft (status, text, error shown); retry publishes once
   H  double press / lost response: one WordPress post only (fake WP keyed by tip_id)
   I  published tip: edit + 下書き保存 = "unpublished changes"; OK・公開 updates the same post; no 保留
-  J  real HTTP: signature = HMAC(derived key, ts + "\\n" + body), WordPress 404 / 401 messages
+  J  real HTTP: signature = HMAC(derived key, ts + "\\n" + body); old theme / firewall messages;
+     /wp-json/ refused by the host firewall → same signed request to admin-post.php
   K  navigation: admins see Moving Tips (desktop + phone header + More); others don't
   L  the question is a wrapping box on iPhone but always saved / sent as one line
 Unique questions per run, so it works on the cluttered local bookings.db and on Postgres.
@@ -284,9 +285,20 @@ def test_j_real_http_signature():
             derived = hmac.new(KEY.encode(), b"jr-moving-tips-publish-v1", hashlib.sha256).hexdigest()
             good = hmac.compare_digest(hmac.new(derived.encode(), ts.encode() + b"\n" + body, hashlib.sha256).hexdigest(), sig)
             seen.update(path=self.path, good=good, body=json.loads(body))
-            mode = seen.get("mode")
-            status = 404 if mode == "404" else 401 if not good or mode == "401" else 200
-            out = json.dumps({"ok": True, "post_id": 77, "url": "http://wp.test/moving-tips/x/"} if status == 200 else {"code": "x"}).encode()
+            seen.setdefault("paths", []).append(self.path)
+            mode, rest = seen.get("mode"), self.path.startswith("/wp-json/")
+            if mode == "old-theme":                       # v1.5.18: no REST route, admin-post has no handler
+                status = 404 if rest else 400
+            elif mode == "firewall-rest" and rest:        # GITS ModSecurity refuses /wp-json/ POSTs
+                status = 412
+            elif mode == "firewall-both":
+                status = 412
+            else:
+                status = 401 if not good else 200
+            if status == 412:
+                out = b"denied by modsecurity"
+            else:
+                out = json.dumps({"ok": True, "post_id": 77, "url": "http://wp.test/moving-tips/x/"} if status == 200 else {"code": "x"}).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
@@ -302,11 +314,19 @@ def test_j_real_http_signature():
     try:
         client = _client()
         tip = _new_tip(client)
-        seen["mode"] = "404"
+        seen["mode"] = "old-theme"
         res = _post(client, tip, "publish", answer="Text with ‘curly’ quotes and – dash.")
         assert res.status_code == 409 and "テーマ v1.5.19" in res.get_data(as_text=True)
-        seen["mode"] = "ok"
+        seen["mode"] = "firewall-both"
+        res = _post(client, mt.get_tip(tip["id"]), "publish")
+        assert res.status_code == 409 and "ModSecurity" in res.get_data(as_text=True) and mt.get_tip(tip["id"])["status"] == mt.REVIEW
+        seen["mode"], seen["paths"] = "firewall-rest", []
         assert _post(client, mt.get_tip(tip["id"]), "publish").status_code == 302
+        assert seen["paths"] == ["/wp-json/jr/v1/tips", "/wp-admin/admin-post.php?action=jr_tip_publish"], seen["paths"]
+        assert seen["good"], "the fallback carries the same valid signature"
+        seen["mode"], seen["paths"] = "ok", []
+        assert _post(client, mt.get_tip(tip["id"]), "publish").status_code == 302
+        assert seen["paths"] == ["/wp-json/jr/v1/tips"], "no fallback when REST works"
         assert seen["path"] == "/wp-json/jr/v1/tips" and seen["good"], "signature verifies with the derived key"
         assert seen["body"]["answer"] == "Text with ‘curly’ quotes and – dash." and seen["body"]["tip_id"] == tip["id"]
         assert set(seen["body"]) == {"tip_id", "version", "question", "answer"}, "only the article text is sent"

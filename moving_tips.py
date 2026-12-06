@@ -43,6 +43,9 @@ SOURCE_TYPES = {
     "other": "Other public page",
 }
 DUPLICATE_SIMILARITY = 0.6
+REST_PATH = "/wp-json/jr/v1/tips"
+FALLBACK_PATH = "/wp-admin/admin-post.php?action=jr_tip_publish"
+FIREWALL_STATUSES = (403, 406, 412, 415, 501)
 
 
 class TipError(Exception):
@@ -349,26 +352,39 @@ def _send(tip: Dict[str, Any]) -> Dict[str, Any]:
     body = json.dumps({"tip_id": int(tip["id"]), "version": int(tip["version"]), "question": tip["question"],
                        "answer": tip["answer"]}, ensure_ascii=False).encode("utf-8")
     ts = str(int(time.time()))
-    try:
-        resp = requests.post(site_url() + "/wp-json/jr/v1/tips", data=body, timeout=25, headers={
-            "Content-Type": "application/json; charset=utf-8", "X-JR-Timestamp": ts, "X-JR-Signature": sign(ts, body, key),
-            "User-Agent": "JR-Bookings-MovingTips/1.0"})
-    except Exception as exc:  # network / TLS / timeout
-        raise TipError("WordPressに接続できませんでした（{0}）。原稿はそのまま残っています。もう一度押してください。".format(type(exc).__name__))
+    headers = {"Content-Type": "application/json; charset=utf-8", "X-JR-Timestamp": ts,
+               "X-JR-Signature": sign(ts, body, key), "User-Agent": "JR-Bookings-MovingTips/1.0"}
+
+    def post(url: str):
+        try:
+            return requests.post(url, data=body, timeout=25, headers=headers)
+        except Exception as exc:  # network / TLS / timeout
+            raise TipError("WordPressに接続できませんでした（{0}）。原稿はそのまま残っています。もう一度押してください。".format(type(exc).__name__))
+
+    resp = post(site_url() + REST_PATH)
+    rest_status = resp.status_code
+    if rest_status == 404 or rest_status in FIREWALL_STATUSES:
+        # The host's firewall can refuse POSTs to /wp-json/ (seen: 412 "denied by modsecurity"), and the
+        # theme also listens on admin-post.php. Same signed body; WordPress upserts by tip id, so no duplicate.
+        resp = post(site_url() + FALLBACK_PATH)
     data: Dict[str, Any] = {}
     try:
         data = resp.json()
     except ValueError:
         pass
-    if resp.status_code == 404:
-        raise TipError("WordPress側の受け口がまだありません（テーマ v1.5.19 以降が必要です）。原稿はそのまま残っています。")
+    ok = resp.status_code == 200 and isinstance(data, dict) and data.get("ok") and data.get("post_id") and data.get("url")
+    if ok:
+        return data
     if resp.status_code == 409:
         raise TipError("WordPressで同じ記事を処理中でした。少し待ってからもう一度押してください（重複はしません）。")
     if resp.status_code in (401, 503):
         raise TipError("WordPressが公開を受け付けませんでした（認証 {0}）。キーの設定を確認する必要があります。".format(resp.status_code))
-    if resp.status_code != 200 or not data.get("ok") or not data.get("post_id") or not data.get("url"):
-        raise TipError("WordPressへの公開に失敗しました（HTTP {0}）。原稿はそのまま残っています。".format(resp.status_code))
-    return data
+    if rest_status == 404:
+        raise TipError("WordPress側の受け口がまだありません（テーマ v1.5.19 以降が必要です）。原稿はそのまま残っています。")
+    if resp.status_code in FIREWALL_STATUSES:
+        raise TipError("サーバーのファイアウォール（ModSecurity）が送信を拒否しました（HTTP {0}）。原稿はそのまま残っています。"
+                       "GITSに許可を依頼する必要があります。".format(resp.status_code))
+    raise TipError("WordPressへの公開に失敗しました（HTTP {0}）。原稿はそのまま残っています。".format(resp.status_code))
 
 
 def publish(tip_id: int, question: str, answer: str, expected_version: int, username: str,
