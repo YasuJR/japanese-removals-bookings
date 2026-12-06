@@ -310,12 +310,14 @@ def link_booking(booking_id: int) -> Optional[str]:
             choice, how = by_ref[0], "quote reference"
         if choice is None:
             fl = _booking_fl(conn, booking_id)
-            by_fl = [l for l in open_leads if fl and l["furniture_list"] == fl]
+            # Office test quotes link ONLY by their WQ number (never by FL / contact: the office's own
+            # phone or email can be on real bookings).
+            by_fl = [l for l in open_leads if fl and l["furniture_list"] == fl and not l.get("is_test")]
             if len(by_fl) == 1:
                 choice, how = by_fl[0], "furniture list"
         if choice is None:
             e_hash, p_hash = booking_hashes(booking)
-            by_contact = [l for l in open_leads if _in_window(l, booking) and (
+            by_contact = [l for l in open_leads if not l.get("is_test") and _in_window(l, booking) and (
                 (e_hash and l["email_hash"] == e_hash) or (p_hash and l["phone_hash"] == p_hash))]
             if by_contact and _only_booking_for_contact(conn, booking, by_contact[0]):
                 choice, how = by_contact[0], "same email / mobile"   # newest quote of that customer
@@ -360,8 +362,13 @@ def link_lead(lead: Dict[str, Any]) -> Optional[str]:
     with db.get_connection() as conn:
         found: List[Tuple[int, str]] = []
         like = "%{0}%".format(lead["quote_ref"])
-        for raw in conn.execute("SELECT id FROM bookings WHERE notes LIKE ? OR gmail_review_json LIKE ?", (like, like)).fetchall():
-            found.append((int(dict(raw)["id"]), "quote reference"))
+        for raw in conn.execute("SELECT * FROM bookings WHERE notes LIKE ? OR gmail_review_json LIKE ?", (like, like)).fetchall():
+            booking = dict(raw)
+            refs = {("WQ-" + n).upper() for n in _QUOTE_REF.findall(_booking_text(booking))}
+            if lead["quote_ref"].upper() in refs:   # exact: WQ-12 must not match WQ-123
+                found.append((int(booking["id"]), "quote reference"))
+        if not found and lead.get("is_test"):
+            return None   # office test quotes: WQ number only
         if not found and lead.get("furniture_list"):
             raw = conn.execute("SELECT booking_id FROM furniture_lists WHERE public_id = ? AND booking_id IS NOT NULL",
                                (lead["furniture_list"],)).fetchone()

@@ -251,15 +251,26 @@ def test_f_pre_tracking_and_unknown():
 def test_h_office_test_quotes_and_deleted_bookings_not_counted():
     office = _office()
     before = la.report(28)
-    email, _m = _person()
+    email, office_phone = _person()
+    real_customer = _booking(phone=office_phone)          # a real booking that carries the office phone
     payload = {"quote_ref": _ref(), "saved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "channel": "campaign",
                "landing_page": "/price/", "utm_source": "jr-test", "utm_campaign": "jr-internal-test",
-               "email_hash": la.contact_hash("email", la.norm_email(email))}
+               "email_hash": la.contact_hash("email", la.norm_email(email)),
+               "phone_hash": la.contact_hash("phone", la.norm_phone(office_phone))}
     assert _api(payload).status_code == 200
     lead = la.get_lead(payload["quote_ref"])
     assert lead["is_test"] == 1
-    booking_id = _booking(email=email)
+    assert not lead.get("booking_id"), "test quote never links by phone / email"
+    assert la.link_booking(real_customer) is None and la.lead_for_booking(real_customer) is None
+    same_email = _booking(email=email)
+    assert la.lead_for_booking(same_email) is None, "test quote: WQ number only"
+    db.delete_booking(same_email)
+    # A WQ number that only starts with the test ref (WQ-12 vs WQ-123) does not link.
+    _booking(notes="Office note " + payload["quote_ref"] + "9")
+    assert la.link_lead(la.get_lead(payload["quote_ref"])) is None
+    booking_id = _booking(email=email, notes="Internal test " + payload["quote_ref"])
     assert la.lead_for_booking(booking_id)["quote_ref"] == payload["quote_ref"]
+    assert la.lead_for_booking(booking_id)["linked_by"] == "quote reference"
     db.update_booking_status(booking_id, "Confirmed")
     mid = la.report(28)
     assert mid["totals"] == before["totals"], "test quote and its Confirmed are not counted"
