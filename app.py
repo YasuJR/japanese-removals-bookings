@@ -4165,13 +4165,16 @@ def _booking_overlay_for_invoice_preview(booking: dict, data: dict) -> dict:
     return overlay
 
 
-@app.route("/bookings/<int:booking_id>/invoice/preview", methods=["GET", "POST"])
-@auth.login_required
-def invoice_preview(booking_id):
+def _invoice_booking_for_display(booking_id):
+    """Booking dict for the invoice preview / image, or (None, redirect).
+
+    GET = the saved booking. POST = the unsaved Booking Edit form laid over it
+    (never written to the DB), exactly like the Preview Invoice button.
+    """
     row = db.get_booking(booking_id)
     if row is None:
         flash("Booking not found.", "error")
-        return redirect(url_for("all_bookings"))
+        return None, redirect(url_for("all_bookings"))
     if request.method != "POST":
         services.prepare_booking_payment_link(booking_id)
         row = db.get_booking(booking_id)
@@ -4182,11 +4185,43 @@ def invoice_preview(booking_id):
         )
         if not errors:
             booking = _booking_overlay_for_invoice_preview(booking, data)
+    return booking, None
+
+
+@app.route("/bookings/<int:booking_id>/invoice/preview", methods=["GET", "POST"])
+@auth.login_required
+def invoice_preview(booking_id):
+    booking, redirect_response = _invoice_booking_for_display(booking_id)
+    if booking is None:
+        return redirect_response
     inv = invoice_pdf_service.build_invoice_document(booking)
+    # Unsaved preview: Save as Image re-posts the same form so the image matches the screen.
+    posted_fields = list(request.form.items(multi=True)) if request.method == "POST" else []
     return render_template(
         "invoice_preview.html",
         booking_id=booking_id,
         inv=inv,
+        posted_fields=posted_fields,
+    )
+
+
+@app.route("/bookings/<int:booking_id>/invoice.png", methods=["GET", "POST"])
+@auth.login_required
+def invoice_png(booking_id):
+    """High-resolution PNG of the invoice (Save as Image on the preview page)."""
+    booking, redirect_response = _invoice_booking_for_display(booking_id)
+    if booking is None:
+        return redirect_response
+    inv = invoice_pdf_service.build_invoice_document(booking)
+    png_bytes = invoice_pdf_service.generate_invoice_png(booking)
+    number = (inv.get("invoice_number") or "draft").replace("/", "-")
+    return Response(
+        png_bytes,
+        mimetype="image/png",
+        headers={
+            "Content-Disposition": "attachment; filename=invoice-{0}.png".format(number),
+            "Cache-Control": "no-store",
+        },
     )
 
 

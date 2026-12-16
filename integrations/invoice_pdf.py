@@ -666,210 +666,304 @@ def _line_items_table(doc_data: Dict[str, Any], styles: Dict[str, ParagraphStyle
     return line_table
 
 
-def generate_invoice_pdf(booking: Dict[str, Any]) -> bytes:
-    """Build a branded customer invoice PDF (A4 portrait)."""
-    doc_data = build_invoice_document(booking)
-    styles = _styles()
+# Compact invoice layout (2026-12-16): the whole invoice fits on one A4 page and
+# reads well as a phone image. Levels are tried in order; the first that fits on
+# one page wins. Nothing is ever dropped: if even the tightest level needs more
+# room, the tightest level simply continues on a second page.
+INVOICE_DENSITY_LEVELS = (
+    {"logo": 44 * mm, "title": 20, "body": 9.5, "lead": 11.5, "pad": 5, "hdr": 9.5, "gap": 3 * mm, "total": 15},
+    {"logo": 38 * mm, "title": 18, "body": 8.8, "lead": 10.5, "pad": 3.2, "hdr": 9, "gap": 2.2 * mm, "total": 14},
+    {"logo": 34 * mm, "title": 16, "body": 8.0, "lead": 9.4, "pad": 2, "hdr": 8.5, "gap": 1.6 * mm, "total": 13},
+)
+
+
+def _compact_styles(d: Dict[str, Any]) -> Dict[str, ParagraphStyle]:
+    st = dict(_styles())
+
+    def tweak(key, **kw):
+        st[key] = ParagraphStyle(st[key].name + "Compact", parent=st[key], **kw)
+
+    body, lead = d["body"], d["lead"]
+    tweak("invoice_title", fontSize=d["title"], leading=d["title"] + 2, charSpace=0.8)
+    tweak("contact_line", fontSize=min(7.5, body - 1), leading=min(10, lead - 1.5), alignment=TA_RIGHT)
+    tweak("customer_name", fontSize=body + 1, leading=lead + 1)
+    tweak("customer_detail", fontSize=body, leading=lead)
+    tweak("table_header", fontSize=d["hdr"], leading=d["hdr"] + 2)
+    tweak("line_desc", fontSize=body, leading=lead)
+    tweak("payment_title", fontSize=body, leading=lead)
+    tweak("payment_label", fontSize=body - 0.5, leading=lead)
+    tweak("payment_value", fontSize=body - 0.5, leading=lead)
+    tweak("subtotal_label", fontSize=body, leading=lead)
+    tweak("subtotal_value", fontSize=body, leading=lead)
+    tweak("total_bar_label", fontSize=d["total"], leading=d["total"] + 2)
+    tweak("total_bar_amount", fontSize=d["total"], leading=d["total"] + 2)
+    st["line_num"] = ParagraphStyle("LineNum", parent=st["line_desc"], alignment=TA_RIGHT)
+    st["header_num"] = ParagraphStyle("HeaderNum", parent=st["table_header"], alignment=TA_RIGHT)
+    return st
+
+
+def _compact_line_items_table(doc_data: Dict[str, Any], st: Dict[str, ParagraphStyle], d: Dict[str, Any]) -> Table:
+    """Wider Description column (60%) so descriptions wrap less."""
+    desc_w = CONTENT_WIDTH * 0.60
+    qty_w = CONTENT_WIDTH * 0.09
+    unit_w = CONTENT_WIDTH * 0.155
+    amt_w = CONTENT_WIDTH - desc_w - qty_w - unit_w
+    rows = [[
+        Paragraph("Description", st["table_header"]),
+        Paragraph("Qty", st["header_num"]),
+        Paragraph("Unit price", st["header_num"]),
+        Paragraph("Amount", st["header_num"]),
+    ]]
+    for item in doc_data["line_items"]:
+        rows.append([
+            Paragraph(item["description_html"], st["line_desc"]),
+            Paragraph(item["quantity"], st["line_num"]),
+            Paragraph(item["unit_price"], st["line_num"]),
+            Paragraph(item["amount"], st["line_num"]),
+        ])
+    pad = d["pad"]
+    table = Table(rows, colWidths=[desc_w, qty_w, unit_w, amt_w], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), JR_GREEN_TABLE),
+        ("LINEBELOW", (0, 0), (-1, 0), 1, JR_GREEN_TABLE),
+        ("LINEBELOW", (0, 1), (-1, -2), 0.25, JR_BORDER_SUBTLE),
+        ("LINEBELOW", (0, -1), (-1, -1), 0.75, JR_GREEN_TABLE),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [JR_WHITE, JR_GREEN_LIGHT]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, 0), pad + 1),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), pad + 1),
+        ("TOPPADDING", (0, 1), (-1, -1), pad),
+        ("BOTTOMPADDING", (0, 1), (-1, -1), pad),
+    ]))
+    return table
+
+
+def _combined_payment_table(
+    doc_data: Dict[str, Any], st: Dict[str, ParagraphStyle], box_width: float, d: Dict[str, Any]
+) -> Table:
+    """Payment Method + Payment Details in one box (bank details and reference always kept)."""
+    options = doc_data.get("payment_options") or {}
+    bank = doc_data["bank"]
+    label_w = box_width * 0.40
+    rows: List[List[Any]] = [[Paragraph("PAYMENT \u2014 BANK TRANSFER", st["payment_title"]), ""]]
+    span_rows = [0]
+    if options.get("bank_total_display"):
+        rows.append([
+            Paragraph("<b>Amount:</b>", st["payment_label"]),
+            Paragraph("{0} (no processing fee)".format(options.get("bank_total_display")), st["payment_value"]),
+        ])
+    for label, key in (
+        ("Bank Name:", "bank_name"),
+        ("Account Name:", "account_name"),
+        ("BSB:", "bsb"),
+        ("Account Number:", "account_number"),
+    ):
+        rows.append([
+            Paragraph("<b>{0}</b>".format(label), st["payment_label"]),
+            Paragraph(_pdf_markup(bank.get(key) or ""), st["payment_value"]),
+        ])
+    reference = (bank.get("payment_reference") or "").strip()
+    if reference:
+        rows.append([
+            Paragraph("<b>Payment Reference:</b>", st["payment_label"]),
+            Paragraph("<b>{0}</b>".format(_pdf_markup(reference)), st["payment_value"]),
+        ])
+        rows.append([Paragraph(
+            "<i>Please use the Invoice Number as your bank transfer payment reference.</i>",
+            st["payment_value"],
+        ), ""])
+        span_rows.append(len(rows) - 1)
+    if options.get("card_payments_visible"):
+        pct = options.get("surcharge_percent_display") or "0"
+        rows.append([
+            Paragraph("<b>Credit Card:</b>", st["payment_label"]),
+            Paragraph("Total: {0} (includes {1}% card processing fee)".format(
+                options.get("card_total_display", ""), pct), st["payment_value"]),
+        ])
+        rows.append([Paragraph("<i>{0}</i>".format(options.get("compliance_note", "")), st["payment_value"]), ""])
+        span_rows.append(len(rows) - 1)
+    table = Table(rows, colWidths=[label_w, box_width - label_w])
+    pad = max(1.0, d["pad"] * 0.45)
+    cmds = [
+        ("BACKGROUND", (0, 0), (-1, -1), JR_GREEN_LIGHT),
+        ("BOX", (0, 0), (-1, -1), 1, JR_GREEN_TABLE),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), pad),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), pad),
+        ("TOPPADDING", (0, 0), (-1, 0), pad + 4),
+        ("BOTTOMPADDING", (0, -1), (-1, -1), pad + 4),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]
+    for r in span_rows:
+        cmds.append(("SPAN", (0, r), (1, r)))
+    table.setStyle(TableStyle(cmds))
+    table.splitByRow = 0
+    return table
+
+
+def _compact_invoice_story(doc_data: Dict[str, Any], d: Dict[str, Any]) -> List[Any]:
+    st = _compact_styles(d)
+    gap = d["gap"]
+    story: List[Any] = []
+
+    # Header: small logo left, contact lines right (one row instead of two).
+    logo = _logo_flowable(doc_data.get("logo_path"))
+    if logo:
+        aspect = logo.drawHeight / float(logo.drawWidth)
+        logo.drawWidth = d["logo"]
+        logo.drawHeight = d["logo"] * aspect
+    contact = Paragraph(doc_data["company_contact_line"], st["contact_line"])
+    header = Table([[logo or "", contact]], colWidths=[CONTENT_WIDTH * 0.42, CONTENT_WIDTH * 0.58])
+    header.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    story.append(header)
+    story.append(HRFlowable(width="100%", thickness=0.5, color=JR_BORDER_SUBTLE, spaceBefore=gap, spaceAfter=gap))
+
+    title_row = Table(
+        [[
+            [Paragraph("TAX INVOICE", st["invoice_title"]),
+             HRFlowable(width=40 * mm, thickness=0.5, color=JR_PRIMARY, spaceBefore=1.5 * mm, spaceAfter=0, hAlign="LEFT")],
+            _meta_block(doc_data, st),
+        ]],
+        colWidths=[CONTENT_WIDTH * 0.52, CONTENT_WIDTH * 0.48],
+        hAlign="LEFT",
+    )
+    title_row.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    story.append(title_row)
+    story.append(Spacer(1, gap))
+
+    story.append(Paragraph("BILL TO", st["section_heading"]))
+    story.append(Paragraph(_pdf_markup(doc_data.get("customer_name") or ""), st["customer_name"]))
+    for line in doc_data.get("pickup_lines") or [doc_data.get("pickup_line") or "Pickup:"]:
+        story.append(Paragraph(_pdf_markup(line), st["customer_detail"]))
+    story.append(Paragraph(_pdf_markup(doc_data.get("dropoff_line") or "Drop-off:"), st["customer_detail"]))
+    story.append(Spacer(1, gap))
+
+    story.append(_compact_line_items_table(doc_data, st, d))
+
+    # Bottom: payment box (left) beside Subtotal / GST / Total (right).
+    totals = doc_data["totals"]
+    right_w = CONTENT_WIDTH * 0.44
+    left_w = CONTENT_WIDTH - right_w - 4 * mm
+    total_rows: List[List[Any]] = []
+    if totals["gst_enabled"]:
+        total_rows += [
+            [Paragraph("Subtotal (ex GST)", st["subtotal_label"]), Paragraph(invoice.format_aud(totals["subtotal"]), st["subtotal_value"])],
+            [Paragraph("GST (10%)", st["subtotal_label"]), Paragraph(invoice.format_aud(totals["gst_amount"]), st["subtotal_value"])],
+        ]
+    total_label = "TOTAL AUD (incl. GST)" if totals["gst_enabled"] else "TOTAL AUD"
+    label_style = ParagraphStyle("TotalLbl", parent=st["total_bar_label"], fontSize=d["total"] - 5, leading=d["total"])
+    total_rows.append([
+        Paragraph(total_label, label_style),
+        Paragraph(invoice.format_aud(totals["total"]), st["total_bar_amount"]),
+    ])
+    totals_table = Table(total_rows, colWidths=[right_w * 0.60, right_w * 0.40])
+    last = len(total_rows) - 1
+    totals_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 1.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+        ("BACKGROUND", (0, last), (-1, last), JR_GREEN_TABLE),
+        ("TOPPADDING", (0, last), (-1, last), 7),
+        ("BOTTOMPADDING", (0, last), (-1, last), 7),
+        ("LINEABOVE", (0, 0), (-1, 0), 0.5, JR_BORDER_SUBTLE),
+    ]))
+    payment = _combined_payment_table(doc_data, st, left_w, d)
+    bottom = Table([[payment, "", totals_table]], colWidths=[left_w, 4 * mm, right_w])
+    bottom.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    bottom.splitByRow = 0
+    bottom_story: List[Any] = [Spacer(1, gap * 1.5), bottom]
+
+    pay_now_table = _pay_now_button_table(doc_data.get("payment_options") or {}, st, CONTENT_WIDTH)
+    if pay_now_table:
+        bottom_story += [Spacer(1, gap), pay_now_table]
+    bottom_story += [
+        Spacer(1, gap),
+        HRFlowable(width="100%", thickness=0.4, color=JR_BORDER_SUBTLE, spaceAfter=gap * 0.6),
+        Paragraph(doc_data["footer_tagline"], st["footer"]),
+    ]
+    story.append(KeepTogether(bottom_story))
+    return story
+
+
+def _render_invoice(doc_data: Dict[str, Any], d: Dict[str, Any]) -> tuple:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
         leftMargin=MARGIN_H,
         rightMargin=MARGIN_H,
-        topMargin=MARGIN_V,
-        bottomMargin=MARGIN_V,
+        topMargin=10 * mm,
+        bottomMargin=10 * mm,
+        title="Tax Invoice {0}".format(doc_data.get("invoice_number") or ""),
     )
+    doc.build(_compact_invoice_story(doc_data, d))
+    return buffer.getvalue(), doc.page
 
-    story: List[Any] = []
 
-    # --- Header: logo then contact lines stacked ---
-    logo = _logo_flowable(doc_data.get("logo_path"))
-    contact_block = Paragraph(doc_data["company_contact_line"], styles["contact_line"])
-    if logo:
-        story.append(logo)
-        story.append(Spacer(1, 2 * mm))
-    story.append(contact_block)
+def generate_invoice_pdf(booking: Dict[str, Any]) -> bytes:
+    """Build a branded customer invoice PDF (A4 portrait, one page whenever possible)."""
+    doc_data = build_invoice_document(booking)
+    pdf_bytes = b""
+    for level in INVOICE_DENSITY_LEVELS:
+        pdf_bytes, pages = _render_invoice(doc_data, level)
+        if pages <= 1:
+            break
+    return pdf_bytes
 
-    story.append(Spacer(1, SECTION_GAP))
-    story.append(HRFlowable(width="100%", thickness=0.5, color=JR_BORDER_SUBTLE, spaceAfter=SECTION_GAP))
 
-    title_left = [
-        Paragraph("TAX INVOICE", styles["invoice_title"]),
-        Spacer(1, 2 * mm),
-        HRFlowable(width=62 * mm, thickness=0.5, color=JR_PRIMARY, spaceAfter=0),
-    ]
-    title_row = Table(
-        [
-            [
-                title_left,
-                _meta_block(doc_data, styles),
-            ]
-        ],
-        colWidths=[CONTENT_WIDTH * 0.52, CONTENT_WIDTH * 0.48],
-        hAlign="LEFT",
-    )
-    title_row.setStyle(
-        TableStyle(
-            [
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-            ]
-        )
-    )
-    story.append(title_row)
-    story.append(Spacer(1, SECTION_GAP))
+def generate_invoice_png(booking: Dict[str, Any], zoom: float = 3.0) -> bytes:
+    """High-resolution PNG of the invoice (same layout as the PDF; pages stacked if more than one)."""
+    import fitz  # PyMuPDF
 
-    # --- Bill to ---
-    story.append(Paragraph("BILL TO", styles["section_heading"]))
-    story.append(
-        Paragraph(_pdf_markup(doc_data.get("customer_name") or ""), styles["customer_name"])
-    )
-    for line in doc_data.get("pickup_lines") or [doc_data.get("pickup_line") or "Pickup:"]:
-        story.append(Paragraph(_pdf_markup(line), styles["customer_detail"]))
-    story.append(
-        Paragraph(
-            _pdf_markup(doc_data.get("dropoff_line") or "Drop-off:"),
-            styles["customer_detail"],
-        )
-    )
-    story.append(Spacer(1, BILL_GAP))
+    pdf = fitz.open(stream=generate_invoice_pdf(booking), filetype="pdf")
+    try:
+        matrix = fitz.Matrix(zoom, zoom)
+        pixmaps = [page.get_pixmap(matrix=matrix, alpha=False) for page in pdf]
+        from PIL import Image as PILImage, ImageChops
 
-    # --- Line items (full content width) ---
-    line_table = _line_items_table(doc_data, styles)
-    story.append(line_table)
-
-    # --- Totals, payment, footer — kept together when they fit on one page ---
-    bottom_story: List[Any] = [
-        Spacer(1, TOTALS_TOP_GAP),
-        HRFlowable(
-            width="100%",
-            thickness=0.5,
-            color=JR_BORDER_SUBTLE,
-            spaceAfter=TOTALS_TOP_GAP,
-        ),
-    ]
-
-    totals = doc_data["totals"]
-    subtotal_rows: List[List[str]] = []
-    if totals["gst_enabled"]:
-        subtotal_rows.extend(
-            [
-                ["Subtotal (ex GST)", invoice.format_aud(totals["subtotal"])],
-                ["GST (10%)", invoice.format_aud(totals["gst_amount"])],
-            ]
-        )
-
-    if subtotal_rows:
-        subtotal_flow = [
-            [
-                Paragraph(row[0], styles["subtotal_label"]),
-                Paragraph(row[1], styles["subtotal_value"]),
-            ]
-            for row in subtotal_rows
-        ]
-        subtotal_table = Table(
-            subtotal_flow,
-            colWidths=[54 * mm, 44 * mm],
-            hAlign="RIGHT",
-        )
-        subtotal_table.setStyle(
-            TableStyle(
-                [
-                    ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
-                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 2),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ]
-            )
-        )
-        bottom_story.append(subtotal_table)
-        bottom_story.append(Spacer(1, TOTAL_GAP))
-
-    total_label = "TOTAL AUD"
-    if totals["gst_enabled"]:
-        total_label = "TOTAL AUD (incl. GST)"
-    total_bar = Table(
-        [
-            [
-                Paragraph(total_label, styles["total_bar_label"]),
-                Paragraph(invoice.format_aud(totals["total"]), styles["total_bar_amount"]),
-            ]
-        ],
-        colWidths=[CONTENT_WIDTH * 0.62, CONTENT_WIDTH * 0.38],
-        hAlign="LEFT",
-    )
-    total_bar.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), JR_GREEN_TABLE),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("TOPPADDING", (0, 0), (-1, -1), 10),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
-                ("LEFTPADDING", (0, 0), (-1, -1), 12),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 12),
-            ]
-        )
-    )
-    bottom_story.append(total_bar)
-    bottom_story.append(Spacer(1, SECTION_GAP))
-
-    payment_width = SUBTOTAL_BLOCK_W
-    options_table = _payment_options_table(
-        doc_data.get("payment_options") or {},
-        styles,
-        payment_width,
-    )
-    payment_table = _payment_details_table(doc_data["bank"], styles, payment_width)
-    payment_row = Table(
-        [[options_table, payment_table]],
-        colWidths=[payment_width, payment_width],
-        hAlign="LEFT",
-    )
-    payment_row.setStyle(
-        TableStyle(
-            [
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (0, 0), 8),
-                ("RIGHTPADDING", (1, 0), (1, 0), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-            ]
-        )
-    )
-    payment_row.splitByRow = 0
-    bottom_story.append(payment_row)
-
-    pay_now_table = _pay_now_button_table(
-        doc_data.get("payment_options") or {},
-        styles,
-        CONTENT_WIDTH,
-    )
-    if pay_now_table:
-        bottom_story.append(Spacer(1, SECTION_GAP))
-        bottom_story.append(pay_now_table)
-
-    bottom_story.extend(
-        [
-            Spacer(1, SECTION_GAP),
-            HRFlowable(
-                width="100%",
-                thickness=0.4,
-                color=JR_BORDER_SUBTLE,
-                spaceAfter=SECTION_GAP,
-            ),
-            Paragraph(doc_data["footer_tagline"], styles["footer"]),
-        ]
-    )
-    story.append(KeepTogether(bottom_story))
-
-    doc.build(story)
-    return buffer.getvalue()
+        pages = [PILImage.frombytes("RGB", (p.width, p.height), p.samples) for p in pixmaps]
+        # Drop the blank paper below the footer of the last page so the image is
+        # no taller than the invoice itself (better on a phone screen).
+        last = pages[-1]
+        bbox = ImageChops.difference(last, PILImage.new("RGB", last.size, "white")).getbbox()
+        if bbox:
+            bottom = min(last.height, bbox[3] + int(10 * mm * zoom))  # 10 mm bottom margin
+            pages[-1] = last.crop((0, 0, last.width, bottom))
+        width = max(p.width for p in pages)
+        height = sum(p.height for p in pages)
+        sheet = PILImage.new("RGB", (width, height), "white")
+        y = 0
+        for page_img in pages:
+            sheet.paste(page_img, (0, y))
+            y += page_img.height
+        out = io.BytesIO()
+        sheet.save(out, format="PNG", optimize=True)
+        return out.getvalue()
+    finally:
+        pdf.close()
 
 
 # ---------------------------------------------------------------------------- Receipt
