@@ -1,0 +1,16 @@
+{# Extra Pay minutes for one person. Set `ep_prefix` (field name prefix) and `ep_minutes` before including. #}
+<div class="staff-extra-pay-field">
+  <label class="staff-extra-pay-select">
+    <span class="staff-extra-pay-label">Extra Pay <span class="staff-extra-pay-ja">追加支給</span></span>
+    <select name="{{ ep_prefix }}extra_pay_minutes">
+      {% for m in extra_pay_minute_options(ep_minutes) %}
+      <option value="{{ m }}"{% if (ep_minutes or 0)|int == m %} selected{% endif %}>{{ extra_pay_option_label(m) }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="staff-extra-pay-custom">
+    <span class="staff-extra-pay-label">or minutes <span class="staff-extra-pay-ja">手入力（分）</span></span>
+    <input type="number" name="{{ ep_prefix }}extra_pay_custom" min="0" max="600" step="1"
+           inputmode="numeric" pattern="[0-9]*" placeholder="e.g. 20">
+  </label>
+</div>

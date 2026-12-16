@@ -18,6 +18,29 @@ from booking_times import format_time_12h, normalize_time_input
 from display_dates import normalize_move_date
 
 DEFAULT_EXTRA_PAID_MINUTES = 30
+# Extra Pay choices on the Staff Portal Edit panel (2026-12-16). Any whole number of
+# minutes 0..MAX_EXTRA_PAID_MINUTES can also be typed in.
+EXTRA_PAY_MINUTE_PRESETS = (0, 15, 30, 45, 60, 90, 120)
+MAX_EXTRA_PAID_MINUTES = 600
+
+
+def extra_pay_minute_options(current: Any = None) -> List[int]:
+    """Presets, plus the saved value when it is not a preset (so it is never lost)."""
+    options = list(EXTRA_PAY_MINUTE_PRESETS)
+    try:
+        value = int(current or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value > 0 and value not in options:
+        options.append(value)
+        options.sort()
+    return options
+
+
+def extra_pay_option_label(minutes: int) -> str:
+    if not minutes:
+        return "None (0 min)"
+    return "+{0} ({1} min)".format(format_hours_short(round(minutes / 60.0, 2)), int(minutes))
 
 _CLOCK_12H = re.compile(
     r"(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp]\.?[Mm]\.?)"
@@ -523,14 +546,61 @@ def callout_hours(booking: Dict[str, Any]) -> Optional[float]:
     return callout_pricing.callout_hours(booking)
 
 
-def staff_callout_hours(pricing: Dict[str, Any], staff_row: Optional[Dict[str, Any]] = None) -> Optional[float]:
-    """Main call-out hours for one person: none for Additional-only staff. The Additional
-    Work Period's call-out is billing only and never staff time."""
+def staff_callout_parts(
+    pricing: Dict[str, Any], staff_row: Optional[Dict[str, Any]] = None
+) -> Tuple[Optional[float], Optional[int], str]:
+    """(hours, minutes, source) of the call-out paid to one person.
+
+    source is "main" (the booking's call-out), "additional" (the Additional Work Period's
+    call-out) or "" (none). The two are kept apart per person (2026-12-16):
+      * no Additional Crew / All Staff / main crew only -> the main call-out (unchanged)
+      * Additional Crew only                             -> the Additional call-out
+      * on both                                          -> the larger of the two, never both,
+                                                           so one person is paid one call-out
+    Staff time only: the invoice call-out lines are not read or changed here.
+    """
+    import callout_pricing
     import work_periods
 
-    if staff_row is not None and not work_periods.staff_gets_main_callout(staff_row):
-        return None
-    return callout_hours(pricing)
+    role = (staff_row or {}).get(work_periods.STAFF_PERIOD_KEY)
+    main_hours = callout_hours(pricing)
+    main_minutes = callout_pricing.minutes_for_booking(pricing)
+    if main_minutes is None and main_hours:
+        main_minutes = int(round(main_hours * 60))
+    main = (main_hours, main_minutes, "main") if main_hours else (None, None, "")
+    if role not in ("additional", "both"):
+        return main
+    second = work_periods.period_two(pricing) or {}
+    extra_minutes = int(second.get("callout_minutes") or 0)
+    extra = (
+        (round(extra_minutes / 60.0, 2), extra_minutes, "additional")
+        if extra_minutes > 0
+        else (None, None, "")
+    )
+    if role == "additional":
+        return extra
+    # both: one call-out per person — the larger one.
+    if (extra[0] or 0) > (main[0] or 0):
+        return extra
+    return main
+
+
+def staff_callout_hours(pricing: Dict[str, Any], staff_row: Optional[Dict[str, Any]] = None) -> Optional[float]:
+    """Call-out hours paid to one person (see staff_callout_parts)."""
+    return staff_callout_parts(pricing, staff_row)[0]
+
+
+def staff_callout_label(pricing: Dict[str, Any], staff_row: Optional[Dict[str, Any]] = None) -> str:
+    """"+ 0.5hr (30 min)" for the main call-out, "+ 0.5hr (30 min, Additional)" for the
+    Additional Work Period's; "" when this person gets none."""
+    hours, minutes, source = staff_callout_parts(pricing, staff_row)
+    if not hours:
+        return ""
+    if source == "additional":
+        return "+ {0} ({1} min, Additional)".format(format_hours_short(hours), int(minutes or 0))
+    import callout_pricing
+
+    return callout_pricing.staff_callout_hours_label(pricing, format_hours_short=format_hours_short)
 
 
 def break_hours(booking: Dict[str, Any]) -> float:

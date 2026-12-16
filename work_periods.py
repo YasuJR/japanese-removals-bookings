@@ -20,7 +20,10 @@ old rule (everyone in bookings.crew works the booking's start→finish). With it
                            call-out hours and Period 1 breaks don't apply to them
   * in both              → the two spans merged, overlap counted once
 Personal Staff Portal overrides (booking_crew_hours), Extra Pay and breaks still apply on
-top. The Additional call-out duration is never added to staff hours.
+top. Call-out per person (staff_job_times.staff_callout_parts, 2026-12-16): main crew
+get the main call-out, Additional crew the Additional call-out (work_period_2_callout_minutes),
+someone on both gets the larger one once. Without Additional Crew nobody gets the
+Additional call-out (it stays billing only, as before).
 """
 
 from __future__ import annotations
@@ -423,7 +426,8 @@ def staff_breaks_apply(row: Dict[str, Any], description: Any) -> bool:
 
 
 def staff_gets_main_callout(row: Dict[str, Any]) -> bool:
-    """The main call-out hours belong to the main crew; Additional-only staff don't get them."""
+    """The main call-out hours belong to the main crew; Additional-only staff get the
+    Additional call-out instead (staff_job_times.staff_callout_parts)."""
     return row.get(STAFF_PERIOD_KEY) != "additional"
 
 

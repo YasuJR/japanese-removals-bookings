@@ -134,7 +134,50 @@ def _parse_staff_crew_times_form(
     )
     if actual_errors:
         return None, actual_errors
-    extra_raw = str(form.get("extra_pay") if hasattr(form, "get") else "").strip()
+    extra_minutes, extra_errors = parse_extra_pay_form(form)
+    if extra_errors:
+        return None, extra_errors
+    return {
+        "start_time": start,
+        "finish_time": finish,
+        "actual_start_time": actual_start or "",
+        "actual_finish_time": actual_finish or "",
+        "extra_paid_minutes": extra_minutes or 0,
+    }, []
+
+
+def parse_extra_pay_form(form: Any, prefix: str = "") -> Tuple[Optional[int], List[str]]:
+    """Extra Pay minutes from the Edit panel: <prefix>extra_pay_minutes (preset select) and
+    <prefix>extra_pay_custom (typed minutes; wins when filled). Returns (None, []) when the
+    form has no Extra Pay field at all (callers then keep the saved value).
+
+    Older forms sent only extra_pay=1 (the +0.5hr checkbox): still read as 30 / 0.
+    """
+    get = form.get if hasattr(form, "get") else (lambda _k, _d=None: None)
+    custom = str(get(prefix + "extra_pay_custom") or "").strip()
+    chosen = get(prefix + "extra_pay_minutes")
+    if custom or chosen is not None:
+        raw = custom or str(chosen or "").strip() or "0"
+        try:
+            minutes = int(raw)
+        except (TypeError, ValueError):
+            try:
+                as_float = float(raw)
+            except (TypeError, ValueError):
+                return None, ["Extra Pay must be a whole number of minutes."]
+            if as_float != int(as_float):
+                return None, ["Extra Pay must be a whole number of minutes."]
+            minutes = int(as_float)
+        if minutes < 0 or minutes > staff_job_times.MAX_EXTRA_PAID_MINUTES:
+            return None, [
+                "Extra Pay must be between 0 and {0} minutes.".format(
+                    staff_job_times.MAX_EXTRA_PAID_MINUTES
+                )
+            ]
+        return minutes, []
+    if prefix:
+        return None, []
+    extra_raw = str(get("extra_pay") or "").strip()
     extra_on = extra_raw.lower() in (
         "1",
         "on",
@@ -142,15 +185,7 @@ def _parse_staff_crew_times_form(
         "yes",
         str(staff_job_times.DEFAULT_EXTRA_PAID_MINUTES),
     )
-    return {
-        "start_time": start,
-        "finish_time": finish,
-        "actual_start_time": actual_start or "",
-        "actual_finish_time": actual_finish or "",
-        "extra_paid_minutes": (
-            staff_job_times.DEFAULT_EXTRA_PAID_MINUTES if extra_on else 0
-        ),
-    }, []
+    return (staff_job_times.DEFAULT_EXTRA_PAID_MINUTES if extra_on else 0), []
 
 
 def _upsert_or_delete_crew_hours(
@@ -243,10 +278,17 @@ def save_staff_crew_job_edit(
     return True, []
 
 
-def set_staff_extra_pay(booking_id: int, crew_id: int, enabled: bool) -> None:
-    """Toggle Extra Pay +0.5hr for one staff member. Booking times unchanged."""
+def set_staff_extra_pay_minutes(booking_id: int, crew_id: int, minutes: int) -> bool:
+    """Set (replace, never add to) one staff member's Extra Pay minutes for one job.
+
+    Only booking_crew_hours.extra_paid_minutes changes: personal times, Actual Hours, the
+    booking, the invoice and other staff are untouched. 0 removes it. Returns True when the
+    stored value changed."""
     row = db.get_booking_crew_hours(booking_id, crew_id) or {}
-    extra = staff_job_times.DEFAULT_EXTRA_PAID_MINUTES if enabled else 0
+    current = staff_job_times.extra_paid_minutes(row)
+    minutes = max(0, int(minutes or 0))
+    if minutes == current:
+        return False
     _upsert_or_delete_crew_hours(
         booking_id,
         crew_id,
@@ -254,8 +296,87 @@ def set_staff_extra_pay(booking_id: int, crew_id: int, enabled: bool) -> None:
         finish_time=str(row.get("finish_time") or ""),
         actual_start_time=str(row.get("actual_start_time") or ""),
         actual_finish_time=str(row.get("actual_finish_time") or ""),
-        extra_paid_minutes=extra,
+        extra_paid_minutes=minutes,
     )
+    return True
+
+
+def set_staff_extra_pay(booking_id: int, crew_id: int, enabled: bool) -> None:
+    """Toggle Extra Pay +0.5hr for one staff member (older buttons). Booking times unchanged."""
+    set_staff_extra_pay_minutes(
+        booking_id, crew_id, staff_job_times.DEFAULT_EXTRA_PAID_MINUTES if enabled else 0
+    )
+
+
+def job_staff_roster(booking: Any) -> List[Dict[str, Any]]:
+    """Everyone on the job (main + Additional crew) with crew id and saved Extra Pay minutes,
+    for the owner's All Staff Edit panel. Names without a crew record are skipped."""
+    import work_periods
+
+    if isinstance(booking, int) or (isinstance(booking, str) and booking.isdigit()):
+        loaded = db.get_booking(int(booking))
+        booking = dict(loaded) if loaded is not None else None
+    row = dict(booking) if booking is not None else {}
+    names = work_periods.all_crew(row)
+    if not names or not row.get("id"):
+        return []
+    cache = g.setdefault("_staff_roster_by_name", None) if _has_app_context() else None
+    if cache is None:
+        cache = {str(m["name"]): int(m["id"]) for m in db.list_crew_members(active_only=False)}
+        if _has_app_context():
+            g._staff_roster_by_name = cache
+    out = []
+    for name in names:
+        crew_id = cache.get(name)
+        if crew_id is None:
+            continue
+        hours = db.get_booking_crew_hours(int(row["id"]), crew_id) or {}
+        out.append(
+            {
+                "crew_id": crew_id,
+                "name": name,
+                "extra_paid_minutes": staff_job_times.extra_paid_minutes(hours),
+            }
+        )
+    return out
+
+
+def _has_app_context() -> bool:
+    from flask import has_app_context
+
+    return has_app_context()
+
+
+def _all_staff_extra_pay_plan(booking_id: int, form: Any) -> Tuple[List[str], List[Tuple[Dict[str, Any], int]]]:
+    booking = db.get_booking(booking_id)
+    roster = job_staff_roster(dict(booking)) if booking is not None else []
+    planned = []
+    for person in roster:
+        minutes, errors = parse_extra_pay_form(form, prefix="extra_pay__{0}__".format(person["crew_id"]))
+        if errors:
+            return ["{0}: {1}".format(person["name"], errors[0])], []
+        if minutes is not None:
+            planned.append((person, minutes))
+    return [], planned
+
+
+def validate_all_staff_extra_pay(booking_id: int, form: Any) -> List[str]:
+    """Check the All Staff Edit panel's per-staff Extra Pay fields before anything is saved."""
+    return _all_staff_extra_pay_plan(booking_id, form)[0]
+
+
+def apply_all_staff_extra_pay(booking_id: int, form: Any) -> Tuple[List[str], List[str]]:
+    """All Staff Edit: per-staff fields extra_pay__<crew_id>__extra_pay_minutes / _custom.
+    Only staff still on the job are written, only when their value changed; times, the
+    booking and the invoice are not touched. Returns (errors, names changed)."""
+    errors, planned = _all_staff_extra_pay_plan(booking_id, form)
+    if errors:
+        return errors, []
+    changed = []
+    for person, minutes in planned:
+        if set_staff_extra_pay_minutes(booking_id, person["crew_id"], minutes):
+            changed.append(person["name"])
+    return [], changed
 
 
 def reset_staff_crew_times_to_job(booking_id: int, crew_id: int) -> None:

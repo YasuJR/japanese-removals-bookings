@@ -2591,3 +2591,81 @@ a.staff-job-btn:active {
 }
 
 /* Furniture List Updated: what changed since the previous list (job card) */
+
+/* Extra Pay minutes (owner Edit panel, 2026-12-16) */
+.staff-job-owner-extrapay-note {
+  display: block;
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.staff-extra-pay-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.staff-extra-pay-field label {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.staff-extra-pay-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.staff-extra-pay-ja {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.staff-extra-pay-field select,
+.staff-extra-pay-field input {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  font-size: 16px; /* no iOS zoom on focus */
+  padding: 0.4rem 0.5rem;
+  border: 1px solid rgba(26, 39, 68, 0.3);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.staff-job-owner-extrapay-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.staff-job-owner-extrapay-all legend {
+  padding: 0 0.25rem;
+}
+
+.staff-job-owner-extrapay-person {
+  display: grid;
+  gap: 0.25rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(26, 39, 68, 0.12);
+}
+
+.staff-job-owner-extrapay-person:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.staff-job-owner-extrapay-name {
+  margin: 0;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+@media (max-width: 380px) {
+  .staff-extra-pay-field {
+    grid-template-columns: 1fr;
+  }
+}

@@ -48,7 +48,7 @@
     <div class="staff-job-owner-crew-list">
       {% for name in crew_options %}
       <label class="staff-job-owner-crew-item">
-        <input type="checkbox" name="crew" value="{{ name }}"{% if name in job.crew_names %} checked{% endif %}>
+        <input type="checkbox" name="crew" value="{{ name }}"{% if name in (job.main_crew_names or job.crew_names) %} checked{% endif %}>
         {{ name }}
       </label>
       {% endfor %}
@@ -59,6 +59,21 @@
     Notes
     <textarea name="notes" rows="3">{{ job.notes }}</textarea>
   </label>
+
+  {% set ep_staff = job_staff_roster(job.id) %}
+  {% if ep_staff %}
+  <fieldset class="staff-job-owner-extrapay staff-job-owner-extrapay-all">
+    <legend class="staff-job-owner-extrapay-kicker">Extra Pay per staff</legend>
+    <p class="staff-job-owner-extrapay-note">Each person separately. Paid on top of Actual Hours; Actual Hours and the invoice are not changed.</p>
+    {% for person in ep_staff %}
+    <div class="staff-job-owner-extrapay-person">
+      <p class="staff-job-owner-extrapay-name">{{ person.name }}</p>
+      {% set ep_prefix = "extra_pay__" ~ person.crew_id ~ "__" %}{% set ep_minutes = person.extra_paid_minutes %}
+      {% include "_staff_extra_pay_field.html" %}
+    </div>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
 
   <div class="staff-job-owner-actions">
     <button type="submit" class="staff-job-btn staff-job-owner-save">Save changes</button>
@@ -89,17 +104,18 @@
 
   <div class="staff-job-owner-extrapay{% if job.has_extra_pay %} staff-job-owner-extrapay-on{% endif %}">
     <p class="staff-job-owner-extrapay-kicker">Extra Pay</p>
-    {% if job.has_extra_pay %}
-    <p class="staff-job-owner-extrapay-status">Extra Pay: +0.5hr ✓</p>
-    <input type="hidden" name="extra_pay" value="1">
-    <button type="submit" class="staff-job-btn staff-job-owner-clear" name="action" value="clear_extra_pay">Remove Extra Pay</button>
-    {% else %}
-    <label class="staff-job-owner-extrapay-check">
-      <input type="checkbox" name="extra_pay" value="1">
-      +0.5hr
-    </label>
-    <button type="submit" class="staff-job-btn staff-job-owner-save" name="action" value="add_extra_pay">Add Extra 0.5hr Pay</button>
-    {% endif %}
+    <p class="staff-job-owner-extrapay-status">
+      {% if job.has_extra_pay %}Extra Pay: {{ job.extra_pay_hours_label }} ({{ job.extra_paid_minutes }} min) ✓{% else %}Extra Pay: none{% endif %}
+      <span class="staff-job-owner-extrapay-note">Paid on top of Actual Hours (Actual Hours not changed)</span>
+    </p>
+    {% set ep_prefix = "" %}{% set ep_minutes = job.extra_paid_minutes %}
+    {% include "_staff_extra_pay_field.html" %}
+    <div class="staff-job-owner-extrapay-actions">
+      <button type="submit" class="staff-job-btn staff-job-owner-save" name="action" value="save_extra_pay">Save Extra Pay</button>
+      {% if job.has_extra_pay %}
+      <button type="submit" class="staff-job-btn staff-job-owner-clear" name="action" value="clear_extra_pay">Remove Extra Pay</button>
+      {% endif %}
+    </div>
   </div>
 
   <div class="staff-job-owner-actions">

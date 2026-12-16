@@ -231,6 +231,9 @@ def inject_template_globals():
         "is_admin": auth.is_admin_user(user),
         "callout_minute_options": callout_pricing.callout_minute_options,
         "work_period_callout_minute_options": work_periods.callout_minute_options,
+        "extra_pay_minute_options": staff_job_times.extra_pay_minute_options,
+        "extra_pay_option_label": staff_job_times.extra_pay_option_label,
+        "job_staff_roster": staff_portal_owner.job_staff_roster,
         "asset_version": (os.environ.get("RENDER_GIT_COMMIT") or "").strip()[:12]
         or "dev",
     }
@@ -2425,9 +2428,9 @@ def staff_portal_edit_booking(booking_id: int):
             individual_crew_id = None
 
     if individual_crew_id is not None:
-        from crew import crew_from_storage
-
-        crew_names = crew_from_storage(dict(row).get("crew"))
+        # Main crew and Additional Work Period crew can both be edited (2026-12-16;
+        # Additional-only staff were refused before).
+        crew_names = work_periods.all_crew(dict(row))
         roster = {int(m["id"]): m["name"] for m in db.list_crew_members(active_only=False)}
         crew_name = roster.get(individual_crew_id, "")
         if crew_name not in crew_names:
@@ -2457,6 +2460,20 @@ def staff_portal_edit_booking(booking_id: int):
             )
             flash("Extra Pay removed.", "success")
             return dest
+        if action == "save_extra_pay":
+            minutes, errors = staff_portal_owner.parse_extra_pay_form(request.form)
+            if errors:
+                for message in errors:
+                    flash(message, "error")
+                return dest
+            staff_portal_owner.set_staff_extra_pay_minutes(
+                booking_id, individual_crew_id, int(minutes or 0)
+            )
+            if minutes:
+                flash("Extra Pay set to +{0} min for {1}.".format(minutes, crew_name), "success")
+            else:
+                flash("Extra Pay removed for {0}.".format(crew_name), "success")
+            return dest
         ok, errors = staff_portal_owner.save_staff_crew_job_edit(
             booking_id, individual_crew_id, request.form, row
         )
@@ -2465,7 +2482,13 @@ def staff_portal_edit_booking(booking_id: int):
         flash("Actual time cleared.", "success")
         return dest
     else:
-        ok, errors = staff_portal_owner.save_owner_job_edit(booking_id, request.form)
+        errors = staff_portal_owner.validate_all_staff_extra_pay(booking_id, request.form)
+        ok = False
+        if not errors:
+            ok, errors = staff_portal_owner.save_owner_job_edit(booking_id, request.form)
+        if ok and not errors:
+            # Per-staff Extra Pay (only values that changed; staff pay only).
+            errors, _changed = staff_portal_owner.apply_all_staff_extra_pay(booking_id, request.form)
     if errors:
         for message in errors:
             flash(message, "error")

@@ -1676,7 +1676,10 @@ def test_extra_pay_is_staff_only_and_adds_to_paid_hours():
             staff_portal_status_options=owner_mod.STAFF_PORTAL_STATUS_OPTIONS,
         )
     assert "Extra Pay" in before_html
-    assert "Add Extra 0.5hr Pay" in before_html
+    # Edit panel (2026-12-16): minutes select + typed minutes + Save Extra Pay; the old
+    # add_extra_pay / clear_extra_pay actions still work.
+    assert 'name="extra_pay_minutes"' in before_html
+    assert 'value="save_extra_pay"' in before_html
 
     added = owner.post(
         "/staff/bookings/{0}/edit".format(booking_id),

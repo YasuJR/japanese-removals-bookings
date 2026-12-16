@@ -705,13 +705,7 @@ def _job_hours_payload(
         has_actual_hours = True
     import callout_pricing
 
-    callout_label = (
-        callout_pricing.staff_callout_hours_label(
-            row, format_hours_short=staff_job_times.format_hours_short
-        )
-        if callout
-        else ""
-    )
+    callout_label = staff_job_times.staff_callout_label(row, source) if callout else ""
     break_label = ""
     if break_h:
         break_label = "-{0}".format(staff_job_times.format_hours_short(break_h))
@@ -821,6 +815,9 @@ def _serialize_job(
         "crew": crew_display,
         "crew_display": crew_display,
         "crew_names": work_periods.all_crew(row),
+        # Main crew only (bookings.crew): the All Staff Edit crew checkboxes. Ticking from
+        # crew_names moved Additional Crew into the main crew on save (fixed 2026-12-16).
+        "main_crew_names": crew_from_storage(row.get("crew")),
         "work_period_role": staff_times["effective_row"].get(work_periods.STAFF_PERIOD_KEY) or "",
         "estimated_duration": estimated_duration,
         "estimated_minutes": estimated_minutes,

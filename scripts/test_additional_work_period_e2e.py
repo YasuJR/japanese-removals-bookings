@@ -10,7 +10,8 @@ Additional Crew (staff hours only):
   * main-only staff keep the main time; Additional-only staff get Period 2's time (no main
     call-out, no Period 1 breaks, no booking-level actual times); staff on both get the merged
     span with overlap counted once (also with a gap between the periods)
-  * the Additional call-out duration is never staff time
+  * call-out per person (2026-12-16): main crew = main call-out, Additional-only = the
+    Additional call-out, on both = the larger one once (never both)
   * Staff Portal Today / Weekly / All Staff / Calendar / weekly PDF, personal overrides and
     Extra Pay still work, staff cost adds the Additional Crew's person-hours
   * bookings without Additional Crew: staff hours exactly as before
@@ -252,8 +253,8 @@ def test_crew_hours_per_period():
     paid_c, times_c = _staff_paid(bid, c, c_id)
     assert paid_a == 4.5, paid_a          # 08–12 + 30 min main call-out
     assert times_b["effective_start"] == "11:00" and times_b["effective_finish"] == "15:00"
-    assert paid_b == 4.0, paid_b          # 11–15, no main call-out, no additional call-out duration
-    assert paid_c == 7.5, paid_c          # 08–15 merged (overlap once) + main call-out
+    assert paid_b == 5.0, paid_b          # 11–15 + 60 min Additional call-out (no main call-out)
+    assert paid_c == 8.0, paid_c          # 08–15 merged (overlap once) + the larger call-out (60 min) once
     return True
 
 
