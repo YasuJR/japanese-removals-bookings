@@ -2,6 +2,7 @@
 
 from typing import Any, Dict, List, Tuple
 
+import invoice_dates
 import job_status
 import pickups
 import work_periods
@@ -93,6 +94,13 @@ def parse_booking_form(
     invoice_bank_account_name = (form.get("invoice_bank_account_name") or "").strip()
     invoice_bank_bsb = (form.get("invoice_bank_bsb") or "").strip()
     invoice_bank_account = (form.get("invoice_bank_account") or "").strip()
+    # Invoice Date (Booking Edit only; invoice_dates.resolve_from_form). Absent = unchanged.
+    invoice_issue_date_present = "invoice_issue_date" in form
+    invoice_issue_date, issue_date_error = invoice_dates.parse_form_date(
+        form.get("invoice_issue_date")
+    )
+    if invoice_issue_date_present and issue_date_error:
+        errors.append(issue_date_error)
 
     extra_charges, extra_errors = parse_extra_charges_from_form(form)
     errors.extend(extra_errors)
@@ -129,6 +137,12 @@ def parse_booking_form(
         "invoice_bank_account_name": invoice_bank_account_name,
         "invoice_bank_bsb": invoice_bank_bsb,
         "invoice_bank_account": invoice_bank_account,
+        "invoice_issue_date": invoice_issue_date
+        if not issue_date_error
+        else (form.get("invoice_issue_date") or "").strip(),
+        "invoice_issue_date_original": (form.get("invoice_issue_date_original") or "").strip(),
+        "invoice_issue_date_follow": (form.get("invoice_issue_date_follow") or "1").strip(),
+        "invoice_issue_date_present": invoice_issue_date_present and not issue_date_error,
         "extra_charges": extra_charges,
         "truck_assigned": (form.get("truck_assigned") or "").strip(),
         "status": status or job_status.DEFAULT_STATUS,

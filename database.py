@@ -106,6 +106,8 @@ BOOKING_EXTRA_COLUMNS = [
     ("payment_method", "TEXT"),
     ("receipt_number", "TEXT"),
     ("receipt_issued_at", "TEXT"),
+    # 1 = the office typed this Invoice Date; 0/NULL = it follows the job date (invoice_dates.py).
+    ("invoice_issue_date_manual", "INTEGER"),
     ("amount_paid", "REAL"),
     # Optional second pickup (pickups.py). Empty = single-pickup booking.
     ("pickup_address_2", "TEXT"),
@@ -1056,6 +1058,7 @@ def init_db() -> None:
                 _seed_crew_and_trucks(conn)
                 _ensure_indexes(conn)
                 _complete_existing_paid_jobs(conn)
+                _sync_upcoming_invoice_issue_dates(conn)
                 plan = _reassign_mistaken_invoice_number_one(conn, dry_run=True)
                 if plan.get("target_id") and plan.get("new_number"):
                     logger.info(
@@ -1246,6 +1249,7 @@ def init_db() -> None:
         _seed_crew_and_trucks(conn)
         _ensure_indexes(conn)
         _complete_existing_paid_jobs(conn)
+        _sync_upcoming_invoice_issue_dates(conn)
         conn.commit()
     _DB_INITIALIZED = True
 
@@ -1260,6 +1264,64 @@ def _complete_existing_paid_jobs(conn) -> None:
           AND COALESCE(status, '') NOT IN ('Completed', 'Cancelled')
         """
     )
+
+
+def _sync_upcoming_invoice_issue_dates(conn) -> int:
+    """Invoice Date = job date for invoices not yet issued to the customer (idempotent).
+
+    Older code stamped the day the invoice number was assigned. Only bookings whose job
+    date is today or later (Perth), not typed by hand, and not sent / Invoiced / paid /
+    receipted / authorised in Xero are changed (invoice_dates.auto_issue_date). Past jobs
+    and issued invoices keep their date. Never raises.
+    """
+    import invoice_dates
+
+    today = invoice_dates.perth_today().isoformat()
+    changed = 0
+    pg = db_backend.is_postgres()
+    if pg:
+        conn.execute("SAVEPOINT sync_invoice_dates")
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, move_date, status, payment_status, invoice_status,
+                   invoice_issue_date, invoice_issue_date_manual, invoice_sent_at,
+                   receipt_number, paid_at
+            FROM bookings
+            WHERE COALESCE(invoice_number, '') <> ''
+              AND COALESCE(invoice_issue_date, '') <> ''
+              AND move_date >= ?
+            """,
+            (today,),
+        ).fetchall()
+        for row in rows:
+            booking = dict(row)
+            if invoice_dates.stored_issue_date(booking) == invoice_dates.job_date(booking):
+                continue
+            issue = invoice_dates.auto_issue_date(booking)
+            fields = invoice_dates.changed_fields(
+                booking, issue, 1 if invoice_dates.is_manual(booking) else 0
+            )
+            if not fields.get("invoice_issue_date"):
+                continue
+            conn.execute(
+                "UPDATE bookings SET invoice_issue_date = ?, invoice_due_date = ? WHERE id = ?",
+                (fields["invoice_issue_date"], fields["invoice_due_date"], booking["id"]),
+            )
+            changed += 1
+        if changed:
+            logger.info("Invoice Date set to the job date on %s upcoming unissued invoice(s)", changed)
+        if pg:
+            conn.execute("RELEASE SAVEPOINT sync_invoice_dates")
+    except Exception:
+        logger.exception("Upcoming invoice date sync failed")
+        if pg:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sync_invoice_dates")
+            except Exception:
+                pass
+        changed = 0
+    return changed
 
 
 def complete_existing_paid_jobs() -> int:
@@ -1588,6 +1650,7 @@ def update_booking_invoice_fields(
         "xero_invoice_id",
         "invoice_issue_date",
         "invoice_due_date",
+        "invoice_issue_date_manual",
         "paid_at",
         "invoice_custom_text",
         "invoice_description",

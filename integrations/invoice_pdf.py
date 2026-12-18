@@ -13,6 +13,7 @@ from extra_charges import charge_line_total
 from integrations import company_config, xero_branding
 from integrations import stripe as stripe_service
 import invoice
+import invoice_dates
 import invoice_numbering
 
 from reportlab.lib import colors
@@ -81,8 +82,8 @@ def _contact_line(settings: Dict[str, Any]) -> str:
 
 
 def _issue_and_due_dates(booking: Dict[str, Any]) -> tuple:
-    issue = (booking.get("invoice_issue_date") or booking.get("move_date") or "").strip()
-    due = (booking.get("invoice_due_date") or "").strip()
+    issue = invoice_dates.display_issue_date(booking)
+    due = invoice_dates.iso_date(booking.get("invoice_due_date"))
     if issue and not due:
         try:
             due = (

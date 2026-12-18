@@ -26,6 +26,7 @@ from integrations import (
 from integrations import stripe as stripe_service
 import booking_profit
 from integrations import invoice_send as invoice_send_service
+import invoice_dates
 import invoice_numbering
 
 logger = logging.getLogger(__name__)
@@ -542,6 +543,7 @@ def refresh_invoice_after_booking_save(booking_id: int) -> str:
     row = db.get_booking(booking_id)
     had_number = bool((dict(row).get("invoice_number") or "").strip()) if row else False
     assigned = invoice_numbering.ensure_booking_invoice_number(booking_id)
+    sync_invoice_issue_date(booking_id)
     prepare_booking_payment_link(booking_id)
     booking_profit.recalculate_and_save(booking_id)
     xero_msg = sync_xero_draft_if_linked(booking_id)
@@ -551,6 +553,35 @@ def refresh_invoice_after_booking_save(booking_id: int) -> str:
     if xero_msg:
         parts.append(xero_msg)
     return " ".join(parts)
+
+
+def sync_invoice_issue_date(booking_id: int) -> None:
+    """Keep an unissued, not hand-typed Invoice Date on the job date (invoice_dates)."""
+    row = db.get_booking(booking_id)
+    if not row:
+        return
+    booking = dict(row)
+    if not (booking.get("invoice_issue_date") or "").strip():
+        return
+    issue = invoice_dates.auto_issue_date(booking)
+    fields = invoice_dates.changed_fields(
+        booking, issue, 1 if invoice_dates.is_manual(booking) else 0
+    )
+    if fields:
+        db.update_booking_invoice_fields(booking_id, fields)
+
+
+def save_invoice_issue_date_from_form(
+    booking_id: int, previous: Dict[str, Any], data: Dict[str, Any]
+) -> None:
+    """Booking Edit: store the Invoice Date field (typed date or the job date)."""
+    resolved = invoice_dates.resolve_from_form(previous or {}, data)
+    if resolved is None:
+        return
+    issue, manual = resolved
+    fields = invoice_dates.changed_fields(previous or {}, issue, manual)
+    if fields:
+        db.update_booking_invoice_fields(booking_id, fields)
 
 
 def update_booking_invoice(booking_id: int, form) -> Tuple[bool, List[str], str]:
@@ -563,6 +594,7 @@ def update_booking_invoice(booking_id: int, form) -> Tuple[bool, List[str], str]
     parsed, errors = parse_booking_form(form)
     if errors:
         return False, errors, ""
+    previous_row = db.get_booking(booking_id)
 
     ok = db.update_booking(
         booking_id=booking_id,
@@ -590,6 +622,9 @@ def update_booking_invoice(booking_id: int, form) -> Tuple[bool, List[str], str]
         return False, ["Could not save booking."], ""
 
     _persist_booking_extras(booking_id, parsed)
+    save_invoice_issue_date_from_form(
+        booking_id, dict(previous_row) if previous_row else {}, parsed
+    )
     return True, [], refresh_invoice_after_booking_save(booking_id)
 
 

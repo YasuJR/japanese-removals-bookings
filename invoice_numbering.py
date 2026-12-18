@@ -146,6 +146,11 @@ def ensure_booking_invoice_number(booking_id: int) -> str:
     number = str(db.allocate_invoice_number())
     fields = {"invoice_number": number}
     if not (booking.get("invoice_issue_date") or "").strip():
-        fields["invoice_issue_date"] = date.today().isoformat()
+        # Invoice Date = the job date (not the day the number happened to be assigned).
+        import invoice_dates
+
+        issue = invoice_dates.default_issue_date(booking)
+        fields["invoice_issue_date"] = issue
+        fields["invoice_due_date"] = invoice_dates.due_date_for_issue(issue)
     db.update_booking_invoice_fields(booking_id, fields)
     return number

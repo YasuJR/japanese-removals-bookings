@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import config
 import database as db
 import invoice
+import invoice_dates
 import invoice_numbering
 from integrations import company_config, xero_branding, xero_config
 
@@ -463,14 +464,11 @@ def _draft_invoice_payload(
     resolved = invoice.resolve_booking_invoice(booking)
     totals = invoice.calculate_invoice_totals(resolved)
     booking_id = int(booking["id"])
-    issue_date = resolved["move_date"]
-    try:
-        due_date = (
-            datetime.strptime(issue_date, "%Y-%m-%d").date()
-            + timedelta(days=config.INVOICE_DUE_DAYS)
-        ).isoformat()
-    except ValueError:
-        due_date = issue_date
+    # Same Invoice Date as the preview / PDF (stored date, else the job date).
+    issue_date = invoice_dates.display_issue_date(booking)
+    due_date = invoice_dates.iso_date(booking.get("invoice_due_date")) or (
+        invoice_dates.due_date_for_issue(issue_date)
+    )
 
     payload = {
         "Type": "ACCREC",

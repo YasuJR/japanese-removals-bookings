@@ -1587,6 +1587,21 @@ label > .field-label-stack {
   grid-template-columns: 1fr;
 }
 
+/* Invoice Date (Booking Edit invoice panel): defaults to the job date. */
+.invoice-date-row {
+  margin: 0.25rem 0 0.75rem;
+}
+
+.invoice-date-row input[type="date"] {
+  max-width: 12rem;
+}
+
+.invoice-date-row .invoice-date-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.82rem;
+}
+
 .pricing-row-readonly {
   padding: 0.15rem 0;
 }

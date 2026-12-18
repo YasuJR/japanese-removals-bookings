@@ -15,6 +15,30 @@
     {% endif %}
   </div>
 
+  <div class="pricing-row invoice-date-row">
+    <label class="pricing-label" for="invoice_issue_date">Invoice Date <span class="muted">請求日</span></label>
+    <input type="date" name="invoice_issue_date" id="invoice_issue_date"
+           value="{{ form.get('invoice_issue_date', '') }}"
+           data-follow-job-date="{{ form.get('invoice_issue_date_follow', '1') }}">
+    <input type="hidden" name="invoice_issue_date_follow"
+           value="{{ form.get('invoice_issue_date_follow', '1') }}">
+    <input type="hidden" name="invoice_issue_date_original"
+           value="{{ form.get('invoice_issue_date_original', '') }}">
+    <p class="hint muted invoice-date-hint">Defaults to the job date (Move date). Change it only if needed — a typed date is kept. Clear it to go back to the job date.</p>
+  </div>
+  <script>
+  (function () {
+    // Until the date is typed by hand, the Invoice Date follows the Move date on screen.
+    var field = document.getElementById("invoice_issue_date");
+    var move = document.querySelector('input[name="move_date"]');
+    if (!field || !move) return;
+    field.addEventListener("input", function () { field.dataset.followJobDate = field.value === move.value ? "1" : "0"; });
+    move.addEventListener("change", function () {
+      if (field.dataset.followJobDate === "1") field.value = move.value;
+    });
+  })();
+  </script>
+
   <h4 class="pricing-heading">Pricing</h4>
 
   <div class="pricing-controls">

@@ -60,6 +60,7 @@ from outstanding_invoices_data import (
 from executive_dashboard_data import build_executive_dashboard
 from profit_data import PROFIT_CSV_HEADERS, build_profit_dashboard, profit_csv_rows
 import booking_profit
+import invoice_dates
 import callout_pricing
 from integrations import payment_reminder_automation, xero_payment_sync
 from booking_times import (
@@ -576,6 +577,9 @@ def _update_booking_from_form(booking_id, form):
     )
     if ok:
         services._persist_booking_extras(booking_id, data)
+        services.save_invoice_issue_date_from_form(
+            booking_id, _row_to_dict(existing_row) if existing_row else {}, data
+        )
         # Period 2 first, so Staff Cost sees the saved Additional Crew.
         if data.get("work_period_2_present"):
             db.save_booking_work_period_2(booking_id, data)
@@ -3979,6 +3983,16 @@ def edit_booking(booking_id):
         "payment_status": row["payment_status"] or "Unpaid",
         "invoice_status": row["invoice_status"] or "",
         "invoice_custom_text": row["invoice_custom_text"] or "",
+        "invoice_issue_date": invoice_dates.display_issue_date(booking_dict),
+        "invoice_issue_date_original": invoice_dates.display_issue_date(booking_dict),
+        # On screen the field follows the Move date unless typed or already issued.
+        "invoice_issue_date_follow": "0"
+        if (
+            invoice_dates.is_manual(booking_dict)
+            or invoice_dates.issued_to_customer(booking_dict)
+            or invoice_dates.display_issue_date(booking_dict) != invoice_dates.job_date(booking_dict)
+        )
+        else "1",
         "invoice_bank_account_name": row["invoice_bank_account_name"] or "",
         "invoice_bank_bsb": row["invoice_bank_bsb"] or "",
         "invoice_bank_account": row["invoice_bank_account"] or "",
@@ -4185,6 +4199,10 @@ def _booking_overlay_for_invoice_preview(booking: dict, data: dict) -> dict:
         overlay["crew"] = data["crew_csv"]
     if data.get("invoice_description_present"):
         overlay["invoice_description"] = invoice.stored_description_for_save(data)
+    resolved_issue = invoice_dates.resolve_from_form(booking, data)
+    if resolved_issue is not None:
+        issue, manual = resolved_issue
+        overlay.update(invoice_dates.changed_fields(booking, issue, manual))
     return overlay
 
 
