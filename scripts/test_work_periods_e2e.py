@@ -33,8 +33,9 @@ from app import app
 from integrations import invoice_pdf
 from integrations import xero as xero_mod
 
-RATE_3 = mover_pricing.hourly_rate_for_movers(3)
-RATE_2 = mover_pricing.hourly_rate_for_movers(2)
+# Flat table pinned for this test (scripts/_flat_rate_fixture.py).
+RATE_3 = 235.0
+RATE_2 = 180.0
 _counter = 0
 
 
@@ -376,4 +377,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _flat_rate_fixture import run_with_flat_rates
+
+    sys.exit(run_with_flat_rates(main))

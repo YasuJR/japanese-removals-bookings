@@ -435,4 +435,7 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _flat_rate_fixture import run_with_flat_rates
+
+    raise SystemExit(run_with_flat_rates(main))

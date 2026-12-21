@@ -6,6 +6,7 @@
     <label>
       {{ bl('Hourly rate ($)', '時間料金') }}
       <input type="number" name="hourly_rate" id="hourly_rate" min="0" step="0.01"
+             data-rate-auto="{{ form.get('hourly_rate_auto', '1') or '1' }}"
              value="{{ form.get('hourly_rate', company_settings.default_hourly_rate) }}">
     </label>
   </div>
@@ -17,4 +18,5 @@
   <input type="hidden" name="invoice_status" value="">
 </section>
 
+<script type="application/json" id="standard-rates-data">{{ standard_rates_json()|safe }}</script>
 <script src="{{ url_for('static', filename='mover_pricing.js') }}"></script>

@@ -113,7 +113,10 @@ def period_two(booking: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     rate = _float(booking.get("work_period_2_rate"))
     if rate is None:
-        rate = mover_pricing.hourly_rate_for_movers(movers)
+        # Read-time fallback for a Period 2 saved without a rate: the table that was in
+        # force before 2026-12-21, so an existing invoice never changes. New saves always
+        # store the rate (parse_form).
+        rate = mover_pricing.LEGACY_MOVER_HOURLY_RATES.get(movers)
     if rate is None:
         return None
     callout_minutes = _int(booking.get("work_period_2_callout_minutes")) or 0
@@ -202,8 +205,8 @@ def parse_form(
             errors.append("Additional work period: hourly rate must be a non-negative number.")
             rate = None
     elif movers:
-        # Same standard rate table as Period 1 (mover_pricing); nothing hard-coded here.
-        rate = mover_pricing.hourly_rate_for_movers(movers)
+        # Same standard rate table as Period 1 (day of the week × movers, standard_rates).
+        rate = mover_pricing.hourly_rate_for_movers(movers, form.get("move_date"))
         if rate is None:
             errors.append(
                 "Additional work period: there is no standard rate for {0} movers — enter the hourly rate.".format(movers)

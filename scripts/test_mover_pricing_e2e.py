@@ -13,6 +13,8 @@ import auth
 import database as db
 import invoice
 import mover_pricing
+
+MON = "2026-12-21"  # a Monday: weekday standard rates
 from app import app
 from validators import parse_booking_form
 
@@ -43,62 +45,62 @@ def _form_dict(**overrides):
     return base
 
 
-def test_two_movers_hourly_rate_is_180():
-    assert mover_pricing.hourly_rate_for_movers(2) == 180.0
-    state = mover_pricing.MoverPricingState()
-    assert state.apply_hourly_for_movers(2, 0.0) == 180.0
+def test_two_movers_weekday_hourly_rate_is_215():
+    assert mover_pricing.hourly_rate_for_movers(2, MON) == 215.0
+    state = mover_pricing.MoverPricingState(MON)
+    assert state.apply_hourly_for_movers(2, 0.0) == 215.0
     return True
 
 
-def test_two_movers_callout_fee_is_90():
-    assert mover_pricing.callout_fee_for_movers(2) == 90.0
-    state = mover_pricing.MoverPricingState()
-    assert state.apply_callout_for_movers(2, 0.0) == 90.0
+def test_two_movers_weekday_callout_fee_is_107_50():
+    assert mover_pricing.callout_fee_for_movers(2, MON) == 107.5
+    state = mover_pricing.MoverPricingState(MON)
+    assert state.apply_callout_for_movers(2, 0.0) == 107.5
     return True
 
 
-def test_three_movers_hourly_rate_is_235():
-    assert mover_pricing.hourly_rate_for_movers(3) == 235.0
-    state = mover_pricing.MoverPricingState()
-    assert state.apply_hourly_for_movers(3, 0.0) == 235.0
+def test_three_movers_weekday_hourly_rate_is_287():
+    assert mover_pricing.hourly_rate_for_movers(3, MON) == 287.0
+    state = mover_pricing.MoverPricingState(MON)
+    assert state.apply_hourly_for_movers(3, 0.0) == 287.0
     return True
 
 
-def test_three_movers_callout_fee_is_117_50():
-    assert mover_pricing.callout_fee_for_movers(3) == 117.50
-    state = mover_pricing.MoverPricingState()
-    assert state.apply_callout_for_movers(3, 0.0) == 117.50
+def test_three_movers_weekday_callout_fee_is_143_50():
+    assert mover_pricing.callout_fee_for_movers(3, MON) == 143.50
+    state = mover_pricing.MoverPricingState(MON)
+    assert state.apply_callout_for_movers(3, 0.0) == 143.50
     return True
 
 
 def test_switching_between_2_and_3_updates_both_values():
-    state = mover_pricing.MoverPricingState()
-    assert mover_pricing.pricing_for_movers(2) == (180.0, 90.0)
-    assert mover_pricing.pricing_for_movers(3) == (235.0, 117.50)
-    assert state.apply_hourly_for_movers(2, 0.0) == 180.0
-    assert state.apply_callout_for_movers(2, 0.0) == 90.0
-    assert state.apply_hourly_for_movers(3, 0.0) == 235.0
-    assert state.apply_callout_for_movers(3, 0.0) == 117.50
-    assert state.apply_hourly_for_movers(2, 0.0) == 180.0
-    assert state.apply_callout_for_movers(2, 0.0) == 90.0
+    state = mover_pricing.MoverPricingState(MON)
+    assert mover_pricing.pricing_for_movers(2, MON) == (215.0, 107.5)
+    assert mover_pricing.pricing_for_movers(3, MON) == (287.0, 143.50)
+    assert state.apply_hourly_for_movers(2, 0.0) == 215.0
+    assert state.apply_callout_for_movers(2, 0.0) == 107.5
+    assert state.apply_hourly_for_movers(3, 0.0) == 287.0
+    assert state.apply_callout_for_movers(3, 0.0) == 143.50
+    assert state.apply_hourly_for_movers(2, 0.0) == 215.0
+    assert state.apply_callout_for_movers(2, 0.0) == 107.5
     return True
 
 
 def test_manual_hourly_override_preserves_custom_hourly_rate():
-    state = mover_pricing.MoverPricingState()
-    assert state.apply_hourly_for_movers(2, 0.0) == 180.0
+    state = mover_pricing.MoverPricingState(MON)
+    assert state.apply_hourly_for_movers(2, 0.0) == 215.0
     state.mark_manual_hourly_override()
     assert state.apply_hourly_for_movers(3, 200.0) == 200.0
-    assert state.apply_callout_for_movers(3, 0.0) == 117.50
+    assert state.apply_callout_for_movers(3, 0.0) == 143.50
     return True
 
 
 def test_manual_callout_override_preserves_custom_callout_fee():
-    state = mover_pricing.MoverPricingState()
-    assert state.apply_callout_for_movers(2, 0.0) == 90.0
+    state = mover_pricing.MoverPricingState(MON)
+    assert state.apply_callout_for_movers(2, 0.0) == 107.5
     state.mark_manual_callout_override()
     assert state.apply_callout_for_movers(3, 100.0) == 100.0
-    assert state.apply_hourly_for_movers(3, 0.0) == 235.0
+    assert state.apply_hourly_for_movers(3, 0.0) == 287.0
     return True
 
 
@@ -340,10 +342,10 @@ def test_edit_booking_page_includes_mover_pricing_script():
 
 def main():
     tests = [
-        test_two_movers_hourly_rate_is_180,
-        test_two_movers_callout_fee_is_90,
-        test_three_movers_hourly_rate_is_235,
-        test_three_movers_callout_fee_is_117_50,
+        test_two_movers_weekday_hourly_rate_is_215,
+        test_two_movers_weekday_callout_fee_is_107_50,
+        test_three_movers_weekday_hourly_rate_is_287,
+        test_three_movers_weekday_callout_fee_is_143_50,
         test_switching_between_2_and_3_updates_both_values,
         test_manual_hourly_override_preserves_custom_hourly_rate,
         test_manual_callout_override_preserves_custom_callout_fee,

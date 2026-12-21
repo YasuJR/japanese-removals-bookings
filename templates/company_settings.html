@@ -24,6 +24,7 @@
         Default hourly rate ($)
         <input type="number" name="default_hourly_rate" min="0" step="0.01"
                value="{{ company_form.default_hourly_rate }}">
+        <span class="hint muted">Only when there is no standard rate below (e.g. 4+ movers).</span>
       </label>
       <label>
         Default call out fee ($)
@@ -155,5 +156,47 @@
     </button>
   </form>
   {% endif %}
+</section>
+
+<section class="panel standard-rates-panel" id="standard-rates">
+  <h2>Standard hourly rates <span class="muted">曜日別の基本料金</span></h2>
+  <p class="hint">New bookings get the hourly rate for the Move date's day of the week and the number of movers; the call-out fee is that rate × the call-out minutes. Changing a rate here applies to bookings created or re-priced from now on — saved bookings, issued invoices and payments keep their rate. A special rate typed on a booking is never overwritten.</p>
+  <form method="post" class="settings-form">
+    <input type="hidden" name="action" value="save_standard_rates">
+    <div class="table-wrap">
+      <table class="standard-rates-table">
+        <thead>
+          <tr><th>Day <span class="muted">曜日</span></th>{% for size in standard_rate_sizes %}<th>{{ standard_rate_crew_label(size) }}</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+          {% for day in standard_rate_days %}
+          <tr>
+            <th scope="row">{{ standard_rate_day_labels[day] }} <span class="muted">{{ standard_rate_day_labels_ja[day] }}</span></th>
+            {% for size in standard_rate_sizes %}
+            <td>
+              <label class="standard-rate-cell">
+                <span class="visually-hidden">{{ standard_rate_day_labels[day] }} {{ standard_rate_crew_label(size) }}</span>
+                $<input type="number" name="rate_{{ day }}_{{ size }}" min="0.01" max="2000" step="0.01" required
+                        value="{{ '%.2f'|format(standard_rate_table[day][size]) }}"
+                        {% if not standard_rates_editable %}disabled{% endif %}>/hr
+              </label>
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if standard_rates_editable %}
+    <div class="form-actions">
+      <button type="submit" class="btn-primary">Save standard rates</button>
+    </div>
+    {% else %}
+    <p class="hint muted">Only an admin can change these rates.</p>
+    {% endif %}
+    {% if standard_rates_meta.updated_at %}
+    <p class="hint muted">Last changed {{ standard_rates_meta.updated_at }}{% if standard_rates_meta.updated_by %} by {{ standard_rates_meta.updated_by }}{% endif %}.</p>
+    {% endif %}
+  </form>
 </section>
 {% endblock %}

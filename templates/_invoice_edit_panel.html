@@ -47,7 +47,7 @@
       <div class="pricing-input-group">
         <button type="button" class="stepper-btn" data-step-target="hourly_rate" data-step="-10" aria-label="Decrease hourly rate">−</button>
         <input type="number" name="hourly_rate" id="pricing_hourly_rate" class="pricing-input"
-               min="0" step="0.01"
+               min="0" step="0.01" data-rate-auto="{{ form.get('hourly_rate_auto', '0') or '0' }}"
                value="{{ form.get('hourly_rate', company_settings.default_hourly_rate) }}">
         <button type="button" class="stepper-btn" data-step-target="hourly_rate" data-step="10" aria-label="Increase hourly rate">+</button>
       </div>
@@ -221,6 +221,7 @@
   <input type="hidden" name="invoice_status" value="{{ form.get('invoice_status', '') }}">
 </section>
 
+<script type="application/json" id="standard-rates-data">{{ standard_rates_json()|safe }}</script>
 <script src="{{ url_for('static', filename='mover_pricing.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_pricing.js') }}"></script>
 <script src="{{ url_for('static', filename='work_periods.js') }}"></script>

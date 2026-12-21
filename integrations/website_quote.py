@@ -47,7 +47,12 @@ def notify_admin(booking_id: int, data: Dict[str, str]) -> Tuple[bool, str]:
 
 def create_pending_booking_from_quote(data: Dict[str, str]) -> Tuple[bool, str, int]:
     """Create Pending booking from website quote — no calendar or Xero."""
+    import standard_rates
+
     defaults = company_config.booking_form_defaults()
+    movers = int(data.get("num_movers") or 2)
+    # Standard rate for the requested date × movers (day of week, Settings table).
+    pricing = standard_rates.new_booking_pricing(data["move_date"], movers)
     booking_id = db.create_booking(
         customer_name=data["customer_name"],
         phone=data["phone"],
@@ -55,10 +60,11 @@ def create_pending_booking_from_quote(data: Dict[str, str]) -> Tuple[bool, str, 
         pickup_address=data["pickup_address"],
         delivery_address=data["delivery_address"],
         move_date=data["move_date"],
-        num_movers=int(data.get("num_movers") or 2),
+        num_movers=movers,
         notes=data.get("notes") or "",
-        hourly_rate=float(defaults.get("hourly_rate") or 0),
-        callout_fee=float(defaults.get("callout_fee") or 0),
+        hourly_rate=pricing["hourly_rate"],
+        callout_fee=pricing["callout_fee"],
+        callout_minutes=pricing["callout_minutes"],
         gst_enabled=1 if defaults.get("gst_enabled") else 0,
         status="Pending",
     )

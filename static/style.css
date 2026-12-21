@@ -4877,3 +4877,52 @@ button:disabled {
 .tip-alert-error { background: #fde8e8; color: #8a1c1c; }
 .tip-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
 .tip-actions button { min-height: 44px; flex: 1 1 8rem; }
+
+/* Standard hourly rates (standard_rates.py): hint under the rate + Settings table. */
+.standard-rate-hint {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.82rem;
+}
+
+.standard-rate-hint .standard-rate-apply {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.standard-rates-table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 40rem;
+}
+
+.standard-rates-table th,
+.standard-rates-table td {
+  padding: 0.4rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.standard-rate-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  white-space: nowrap;
+}
+
+.standard-rate-cell input {
+  width: 6rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

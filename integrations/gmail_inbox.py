@@ -80,6 +80,9 @@ def create_booking_from_email(
     phone = (fields.get("phone") or "").strip() or defaults["phone"]
     email = (fields.get("email") or "").strip() or defaults["email"]
 
+    import standard_rates
+
+    _pricing = standard_rates.new_booking_pricing(move_date, 1)
     booking_id = db.create_booking(
         customer_name=customer_name,
         phone=phone,
@@ -89,8 +92,9 @@ def create_booking_from_email(
         move_date=move_date,
         num_movers=1,
         notes=notes,
-        hourly_rate=float(defaults.get("hourly_rate") or 0),
-        callout_fee=float(defaults.get("callout_fee") or 0),
+        hourly_rate=_pricing["hourly_rate"],
+        callout_fee=_pricing["callout_fee"],
+        callout_minutes=_pricing["callout_minutes"],
         gst_enabled=1 if defaults.get("gst_enabled") else 0,
         status="Pending",
         gmail_message_id=message_id,

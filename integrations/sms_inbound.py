@@ -16,7 +16,10 @@ def _booking_edit_url(booking_id: int) -> str:
 
 
 def _create_pending_booking(fields: Dict[str, str]) -> int:
+    import standard_rates
+
     defaults = company_config.booking_form_defaults()
+    pricing = standard_rates.new_booking_pricing(fields["move_date"], 2)
     booking_id = db.create_booking(
         customer_name=fields["customer_name"],
         phone=fields["phone"],
@@ -26,8 +29,9 @@ def _create_pending_booking(fields: Dict[str, str]) -> int:
         move_date=fields["move_date"],
         num_movers=2,
         notes=fields.get("notes") or "",
-        hourly_rate=float(defaults.get("hourly_rate") or 0),
-        callout_fee=float(defaults.get("callout_fee") or 0),
+        hourly_rate=pricing["hourly_rate"],
+        callout_fee=pricing["callout_fee"],
+        callout_minutes=pricing["callout_minutes"],
         gst_enabled=1 if defaults.get("gst_enabled") else 0,
         status="Pending",
     )

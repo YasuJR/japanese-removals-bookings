@@ -3,6 +3,7 @@
 from typing import Any, Dict, List, Tuple
 
 import invoice_dates
+import standard_rates
 import job_status
 import pickups
 import work_periods
@@ -66,6 +67,16 @@ def parse_booking_form(
             raise ValueError
     except (TypeError, ValueError):
         errors.append("Hourly rate must be a non-negative number.")
+
+    # Standard rate by day of the week × movers (standard_rates). Only when the form says
+    # the rate is still on the standard (hourly_rate_auto = 1, Booking New / Edit); a typed
+    # special rate (auto = 0) or a form without the flag keeps the posted rate. The server
+    # is the source of truth, so the saved rate never depends on the browser's clock.
+    hourly_rate_auto = (form.get("hourly_rate_auto") or "").strip() == "1"
+    if hourly_rate_auto and move_date and num_movers:
+        standard = standard_rates.rate_for(move_date, num_movers)
+        if standard is not None:
+            hourly_rate = standard
 
     callout_minutes, callout_minute_errors = parse_callout_minutes_form(form)
     errors.extend(callout_minute_errors)
@@ -143,6 +154,7 @@ def parse_booking_form(
         "invoice_issue_date_original": (form.get("invoice_issue_date_original") or "").strip(),
         "invoice_issue_date_follow": (form.get("invoice_issue_date_follow") or "1").strip(),
         "invoice_issue_date_present": invoice_issue_date_present and not issue_date_error,
+        "hourly_rate_auto": "1" if hourly_rate_auto else ("0" if "hourly_rate_auto" in form else ""),
         "extra_charges": extra_charges,
         "truck_assigned": (form.get("truck_assigned") or "").strip(),
         "status": status or job_status.DEFAULT_STATUS,

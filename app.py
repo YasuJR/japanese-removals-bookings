@@ -61,6 +61,7 @@ from executive_dashboard_data import build_executive_dashboard
 from profit_data import PROFIT_CSV_HEADERS, build_profit_dashboard, profit_csv_rows
 import booking_profit
 import invoice_dates
+import standard_rates
 import callout_pricing
 from integrations import payment_reminder_automation, xero_payment_sync
 from booking_times import (
@@ -221,6 +222,8 @@ def inject_template_globals():
     user = g.get("user")
     cached = {
         "crew_options": active_crew_names() or CREW_OPTIONS,
+        # Callable: read only by pages that load mover_pricing.js.
+        "standard_rates_json": standard_rates.rates_json,
         "truck_options": active_truck_names(),
         "job_status_options": job_status.OPTIONS,
         "dashboard_filters": job_status.DASHBOARD_FILTERS,
@@ -425,8 +428,14 @@ def _xero_invoice_url_for_row(row) -> str:
     return ""
 
 
-def _booking_form_defaults() -> dict:
+def _booking_form_defaults(move_date: str = "") -> dict:
     defaults = company_config.booking_form_defaults()
+    standard = standard_rates.rate_for(move_date or None, 2)
+    if standard is not None:
+        defaults["hourly_rate"] = standard
+        defaults["callout_fee"] = callout_pricing.fee_amount(
+            standard, defaults.get("callout_minutes", 30)
+        )
     return {
         "phone": "",
         "email": "",
@@ -441,6 +450,8 @@ def _booking_form_defaults() -> dict:
         "duration_hours": "",
         "num_movers": "2",
         "status": "Confirmed",
+        "move_date": move_date,
+        "hourly_rate_auto": "1",
     }
 
 
@@ -890,6 +901,18 @@ def company_settings():
             flash(msg, "success" if ok else "error")
             return redirect(url_for("company_settings"))
 
+        if action == "save_standard_rates":
+            if not auth.is_admin_user(g.user):
+                abort(403)
+            table, rate_errors = standard_rates.parse_settings_form(request.form)
+            if rate_errors:
+                for msg in rate_errors:
+                    flash(msg, "error")
+                return redirect(url_for("company_settings") + "#standard-rates")
+            standard_rates.save_rates(table, username=(g.user["username"] if g.user else ""))
+            flash("Standard hourly rates saved. New bookings use them from now on; saved bookings keep their rate.", "success")
+            return redirect(url_for("company_settings") + "#standard-rates")
+
         crew_raw = request.form.get("default_crew_csv", "")
         crew = [part.strip() for part in crew_raw.split(",") if part.strip()]
         company_config.save_settings(
@@ -939,6 +962,14 @@ def company_settings():
         status=_integration_status(),
         company_form=company_config.settings_for_form(),
         branding_status=branding_status,
+        standard_rate_table=standard_rates.get_rates(),
+        standard_rate_days=standard_rates.DAY_TYPES,
+        standard_rate_sizes=standard_rates.CREW_SIZES,
+        standard_rate_day_labels=standard_rates.DAY_LABELS,
+        standard_rate_day_labels_ja=standard_rates.DAY_LABELS_JA,
+        standard_rate_crew_label=standard_rates.crew_label,
+        standard_rates_editable=auth.is_admin_user(g.user),
+        standard_rates_meta=db.get_integration_settings(standard_rates.SETTINGS_KEY) or {},
     )
 
 
@@ -2641,11 +2672,13 @@ def new_booking():
 
             paste_text = request.form.get("paste_text", "")
             parsed = enquiry_parser.parse_pasted_text(paste_text)
-            form = _booking_form_defaults()
-            move_date = request.form.get("move_date", "").strip()
-            if move_date:
-                form["move_date"] = move_date
+            form = _booking_form_defaults(request.form.get("move_date", "").strip())
             form = enquiry_parser.apply_parsed_fields(form, parsed)
+            # The analysed move date / movers pick the standard rate (still "auto").
+            _rate = standard_rates.rate_for(form.get("move_date") or None, form.get("num_movers") or 2)
+            if _rate is not None:
+                form["hourly_rate"] = _rate
+                form["callout_fee"] = callout_pricing.fee_amount(_rate, form.get("callout_minutes") or 30)
             if not paste_text.strip():
                 flash("Paste customer information first, then click Analyse.", "error")
             else:
@@ -2697,10 +2730,7 @@ def new_booking():
         flash("Booking saved (reference #{0}).".format(booking_id), "success")
         return redirect(url_for("ceo_dashboard"))
 
-    form = _booking_form_defaults()
-    move_date = request.args.get("move_date", "").strip()
-    if move_date:
-        form["move_date"] = move_date
+    form = _booking_form_defaults(request.args.get("move_date", "").strip())
     return render_template(
         "new_booking.html",
         form=form,
@@ -3977,6 +4007,13 @@ def edit_booking(booking_id):
         if row["callout_fee"] is not None
         else invoice.default_invoice_fields()["callout_fee"],
         "callout_minutes": form_callout_minutes,
+        # Rate follows the standard (day of week × movers) only while it equals it;
+        # any other stored rate is a special rate and is kept.
+        "hourly_rate_auto": "1"
+        if row["hourly_rate"] is not None
+        and standard_rates.rate_for(row["move_date"], row["num_movers"]) is not None
+        and abs(float(row["hourly_rate"]) - standard_rates.rate_for(row["move_date"], row["num_movers"])) < 0.005
+        else "0",
         "gst_enabled": row["gst_enabled"]
         if row["gst_enabled"] is not None
         else invoice.default_invoice_fields()["gst_enabled"],

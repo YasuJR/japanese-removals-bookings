@@ -420,13 +420,14 @@ def crew_warnings(day: Dict[str, Any]) -> List[str]:
     return find_resource_conflict_warnings(payload, exclude_booking_id=booking_id)
 
 
-def _new_day_rates(crew_count: int) -> Tuple[float, float]:
-    """Hourly rate + 30 min call-out for a new WG Day, like a new booking with that many movers."""
+def _new_day_rates(crew_count: int, move_date: Any = None) -> Tuple[float, float]:
+    """Hourly rate + 30 min call-out for a new WG Day, like a new booking with that many movers
+    on that date (standard rate by day of the week)."""
     import callout_pricing
     import config
     import mover_pricing
 
-    rate = mover_pricing.hourly_rate_for_movers(max(2, crew_count)) or config.INVOICE_DEFAULT_HOURLY_RATE
+    rate = mover_pricing.hourly_rate_for_movers(max(2, crew_count), move_date) or config.INVOICE_DEFAULT_HOURLY_RATE
     return float(rate), callout_pricing.fee_amount(rate, CALLOUT_MINUTES)
 
 
@@ -450,7 +451,7 @@ def _write_booking(day: Dict[str, Any]) -> int:
     data = booking_data(day)
     booking_id = day.get("booking_id")
     if booking_id is None:
-        rate, callout_fee = _new_day_rates(len(data["crew"]))
+        rate, callout_fee = _new_day_rates(len(data["crew"]), data["move_date"])
         return db.create_booking(
             customer_name=DAY_NAME,
             phone="",
