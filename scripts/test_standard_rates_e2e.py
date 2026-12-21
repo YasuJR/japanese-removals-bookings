@@ -214,6 +214,12 @@ def test_e_existing_booking_unchanged():
     _edit(client, bid, hourly_rate="180", hourly_rate_auto="0", notes="edited")
     row = _row(bid)
     assert float(row["hourly_rate"]) == 180.0 and float(row["callout_fee"]) == 90.0
+    # An issued invoice whose rate equals today's standard still opens as fixed.
+    issued = db.create_booking("Issued Std " + str(os.getpid()), "0412000111", "legacy@example.com",
+                               "1 A St", "2 B St", WEEKDAYS[2], 3, "", hourly_rate=287.0, callout_fee=143.5,
+                               callout_minutes=30, gst_enabled=1, start_time="08:00", finish_time="12:00",
+                               status="Invoiced")
+    assert 'data-rate-auto="0"' in client.get("/bookings/{0}/edit".format(issued)).get_data(as_text=True)
     # A form without the flag (e.g. other forms) never re-prices.
     form = _edit_form(bid, hourly_rate="180")
     form.pop("hourly_rate_auto")

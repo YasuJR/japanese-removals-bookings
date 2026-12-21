@@ -4007,10 +4007,11 @@ def edit_booking(booking_id):
         if row["callout_fee"] is not None
         else invoice.default_invoice_fields()["callout_fee"],
         "callout_minutes": form_callout_minutes,
-        # Rate follows the standard (day of week × movers) only while it equals it;
-        # any other stored rate is a special rate and is kept.
+        # Rate follows the standard (day of week × movers) only while it equals it and the
+        # invoice has not been issued to the customer; any other stored rate is kept.
         "hourly_rate_auto": "1"
         if row["hourly_rate"] is not None
+        and not invoice_dates.issued_to_customer(booking_dict)
         and standard_rates.rate_for(row["move_date"], row["num_movers"]) is not None
         and abs(float(row["hourly_rate"]) - standard_rates.rate_for(row["move_date"], row["num_movers"])) < 0.005
         else "0",
